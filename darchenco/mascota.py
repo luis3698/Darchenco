@@ -19,6 +19,7 @@ DT_MAXIMO = 0.1  # tras una suspensión no debe dar un salto enorme
 GRAVEDAD = 1800
 SEGUNDOS_SALTO = 0.9
 PASEOS_POR_SALTO = 3
+SALTO_MAXIMO = 4  # veces su ancho, hacia los lados
 SEGUNDOS_CLIC = 1.5
 SEGUNDOS_CARICIA = 3.0
 REPOSO = {"poco": (60, 120), "normal": (15, 40), "mucho": (3, 10)}
@@ -75,6 +76,9 @@ class Mascota:
         self.raza: str = ajustes.raza
         self.direccion = 1
         self.andado = 0.0  # píxeles dados a pie, sin contar lo que lo lleva una ventana
+        self.ocupado = False  # otro lo dirige: ni pasea, ni gesticula ni se duerme solo
+        self.energia = 1.0  # multiplica el rasgo paseo
+        self.sopor = 1.0  # multiplica el rasgo sueno
         self._azar = azar
         self._area = area
         self._previas: list[Superficie] = []  # las del fotograma anterior
@@ -87,7 +91,9 @@ class Mascota:
         self._dormido = False
         self._sin_atencion = 0.0
         self._paseos = 0
-        self._destino: float | None = None  # hacia dónde pasea
+        self._destino: float | None = None  # hacia dónde anda
+        self._ordenado = False  # si ese destino es de ir_a() y no un paseo suyo
+        self._prisa = 1.0
         self._reposado = 0.0
         self._suerte_reposo = 0.0
         self._gesto = Estado.QUIETO
@@ -128,7 +134,8 @@ class Mascota:
             superficies = [s for s in superficies if s.id == ID_SUELO]
         self._descontar_mostrado(dt)
         if not self._agarrado:
-            self._sin_atencion += dt
+            if not self.ocupado:
+                self._sin_atencion += dt
             self._moverse(dt, superficies)
             self._mantener_en_el_area()
         self._previas = superficies
@@ -177,16 +184,57 @@ class Mascota:
 
     def dormir(self) -> None:
         self._mostrado = None
-        self._destino = None
+        self._dejar_de_andar()
         self._dormido = True
 
     def mostrar(self, estado: Estado, segundos: float = 3.0) -> None:
         """Enseña esa animación sin moverse y después vuelve al reposo."""
-        if self._dormido:
-            self._atender()
+        self._despertar()
         self._mostrado = estado
         self._resta_mostrado = segundos
         self._empezar_reposo()
+
+    # Órdenes de juegos y demás
+
+    def ir_a(self, x: float, prisa: float = 1.0) -> float:
+        """Anda hasta x por donde pisa y devuelve la x a la que llegará.
+
+        En el aire o agarrado no hace nada y devuelve la x actual.
+        La orden va con la ventana si esta se mueve; se pierde, sin reanudarse, si
+        lo agarran, cae, duerme, muestra algo (clic y caricia) o recibe otra orden.
+        Sigue en curso mientras estado sea CAMINAR.
+        """
+        if self._superficie is None:
+            return self.x
+        self._interrumpir()
+        self._destino = self._dentro_de(self._superficie, x)
+        self._ordenado = True
+        self._prisa = prisa
+        return self._destino
+
+    def bajar_al_suelo(self) -> bool:
+        """True si ya pisa el suelo; si está en una ventana, salta recto hasta él.
+
+        En el aire o agarrado no hace nada: hay que repetirlo hasta que dé True.
+        """
+        if self._superficie is None:
+            return False
+        if self._superficie.id == ID_SUELO:
+            return True
+        self._interrumpir()
+        self._salto = _Salto(self.x, self.y, self.x, suelo(self._area))
+        self._superficie = None
+        return False
+
+    def _interrumpir(self) -> None:
+        """Deja lo que hacía, dormir incluido, para cumplir una orden."""
+        self._despertar()
+        self._mostrado = None
+        self._empezar_reposo()
+
+    def _despertar(self) -> None:
+        if self._dormido:
+            self._atender()
 
     def _atender(self) -> None:
         """Lo despierta si dormía y reinicia la cuenta para dormir."""
@@ -209,6 +257,7 @@ class Mascota:
         self.y = self._superficie.y
 
     def _empezar_caida(self) -> None:
+        self._dejar_de_andar()
         self._superficie = None
         self._salto = None
         self._velocidad_caida = 0.0
@@ -264,17 +313,32 @@ class Mascota:
     def _decidir(self, dt: float, superficies: list[Superficie]) -> None:
         if self._mostrado:
             return
-        if self._sin_atencion >= self.ajustes.minutos_dormir * 60 / self._rasgo("sueno"):
-            self.dormir()
-        if self._dormido:
-            return
-        if self._destino is None:
-            self._reposar(dt)
+        if not self._ordenado:  # una orden se cumple antes de dormirse
+            if self.ocupado:
+                self._quedarse_quieto()
+                return
+            sueno = self._rasgo("sueno") * self.sopor
+            if self._sin_atencion * sueno >= self.ajustes.minutos_dormir * 60:
+                self.dormir()
+            if self._dormido:
+                return
+            if self._destino is None:
+                self._reposar(dt)
         if self._destino is not None:
             self._andar(dt, superficies)
 
-    def _empezar_reposo(self) -> None:
+    def _dejar_de_andar(self) -> None:
         self._destino = None
+        self._ordenado = False
+        self._prisa = 1.0
+
+    def _quedarse_quieto(self) -> None:
+        """Corta el paseo o el gesto que tuviera al quedar ocupado."""
+        if self._destino is not None or self._reposado or self._gesto != Estado.QUIETO:
+            self._empezar_reposo()
+
+    def _empezar_reposo(self) -> None:
+        self._dejar_de_andar()
         self._reposado = 0.0
         # Se guarda la suerte y no los segundos, para que un cambio de ajustes
         # o de raza valga también para el reposo que ya ha empezado.
@@ -289,7 +353,7 @@ class Mascota:
         self._reposado += dt
         minimo, maximo = REPOSO[self.ajustes.paseo]
         reposo = minimo + (maximo - minimo) * self._suerte_reposo
-        if self._reposado >= reposo / self._rasgo("paseo"):
+        if self._reposado * self._rasgo("paseo") * self.energia >= reposo:
             self._destino = self._elegir_destino()
             return
         self._resta_gesto -= dt
@@ -311,14 +375,17 @@ class Mascota:
         falta = destino - self.x
         if falta:
             self.direccion = 1 if falta > 0 else -1
-        paso = self.ajustes.velocidad * self._rasgo("velocidad") * dt
+        paso = self.ajustes.velocidad * self._rasgo("velocidad") * self._prisa * dt
         if abs(falta) > paso:
             self.x += self.direccion * paso
             self.andado += paso
             return
         self.x = destino
         self.andado += abs(falta)
+        ordenado = self._ordenado
         self._empezar_reposo()
+        if ordenado:
+            return  # no es un paseo: no acerca el siguiente salto
         self._paseos += 1
         if self._paseos % PASEOS_POR_SALTO == 0:
             self._empezar_salto(superficies)
@@ -326,7 +393,12 @@ class Mascota:
     # Saltos entre superficies
 
     def _empezar_salto(self, superficies: list[Superficie]) -> None:
-        otras = [s for s in superficies if s != self._superficie]
+        # Solo las que tienen dónde posarse cerca; en altura no hay límite.
+        limite = SALTO_MAXIMO * self.lado
+        otras = [
+            s for s in superficies
+            if s != self._superficie and abs(self._dentro_de(s, self.x) - self.x) <= limite
+        ]
         if not otras:
             return
         destino = self._azar.choice(otras)

@@ -2,7 +2,7 @@ import random
 import pytest
 from darchenco.ajustes import Ajustes
 from darchenco.estados import Estado
-from darchenco.mascota import Mascota
+from darchenco.mascota import SALTO_MAXIMO, Mascota
 from darchenco.razas import RAZAS, Raza
 from darchenco.superficies import Rect, Superficie
 
@@ -151,10 +151,11 @@ def test_raza_desconocida_es_neutra(perro):
 
 def test_uno_de_cada_tres_paseos_acaba_en_salto():
     m = Mascota(Ajustes(paseo="mucho", minutos_dormir=120), AREA, random.Random(6))
+    ancha = Superficie(7, 0, 1920, 400)  # siempre a su alcance
     paseos = saltos = 0
     anterior = m.estado
     for _ in range(30 * 600):
-        m.avanzar(1 / 30, [SUELO, VENTANA], AREA)
+        m.avanzar(1 / 30, [SUELO, ancha], AREA)
         if m.estado != anterior:
             paseos += m.estado == Estado.CAMINAR
             saltos += m.estado == Estado.SALTAR
@@ -356,3 +357,234 @@ def test_lo_andado_no_cuenta_lo_que_lo_lleva_la_ventana(perro):
     perro.avanzar(0.1, [SUELO, Superficie(7, 150, 750, 400)], AREA)
     assert perro.x == pytest.approx(x + 50 + 6)
     assert perro.andado - antes == pytest.approx(12)
+
+
+# Saltos cortos
+
+def test_ningun_salto_cruza_la_pantalla():
+    superficies = [SUELO, Superficie(7, 0, 400, 400), Superficie(8, 1520, 1920, 300)]
+    saltos_dx = []
+    for semilla in range(20):
+        m = Mascota(Ajustes(paseo="mucho", minutos_dormir=120), AREA, random.Random(semilla))
+        origen = None
+        for _ in range(30 * 300):
+            x = m.x
+            m.avanzar(1 / 30, superficies, AREA)
+            if m.estado == Estado.SALTAR and origen is None:
+                origen = x
+            elif m.estado != Estado.SALTAR and origen is not None:
+                saltos_dx.append(abs(m.x - origen))
+                origen = None
+    assert len(saltos_dx) > 20
+    assert max(saltos_dx) <= SALTO_MAXIMO * m.lado
+
+def test_si_todo_queda_lejos_no_salta():
+    # El suelo acaba en 600 y la única ventana está a más de 1000 píxeles.
+    superficies = (Superficie(0, 0, 600, 1040), Superficie(7, 1700, 1920, 400))
+    m = Mascota(Ajustes(paseo="mucho", minutos_dormir=120), AREA, random.Random(6))
+    dejar_en(m, 300, 1000, superficies)
+    estados = set()
+    for _ in range(30 * 300):
+        m.avanzar(1 / 30, list(superficies), AREA)
+        estados.add(m.estado)
+    assert Estado.CAMINAR in estados and Estado.SALTAR not in estados and m.y == 1040
+
+def test_un_salto_llega_hasta_el_limite_y_no_mas():
+    for distancia, salta in ((SALTO_MAXIMO * 96, True), (SALTO_MAXIMO * 96 + 1, False)):
+        m = Mascota(Ajustes(tamano=2), AREA, random.Random(1))
+        cerca = Superficie(7, m.x + distancia - 48, m.x + distancia + 200, 400)
+        m._empezar_salto([SUELO, cerca])
+        assert (m.estado == Estado.SALTAR) == salta
+
+# Órdenes
+
+def test_ocupado_no_pasea_ni_se_duerme(perro):
+    assert perro.ocupado is False
+    hasta(perro, Estado.CAMINAR)
+    perro.ocupado = True
+    pasar(perro, 1 / 30)
+    x = perro.x
+    for _ in range(30 * 60):
+        pasar(perro, 1)
+        assert (perro.estado, perro.x) == (Estado.QUIETO, x)
+
+def test_la_cuenta_para_dormir_no_corre_mientras_esta_ocupado(perro):
+    pasar(perro, 9 * 60)
+    perro.ocupado = True
+    pasar(perro, 30 * 60)
+    perro.ocupado = False
+    pasar(perro, 30)
+    assert perro.estado != Estado.DORMIR
+    pasar(perro, 40)
+    assert perro.estado == Estado.DORMIR
+
+def test_mostrar_funciona_estando_ocupado(perro):
+    perro.ocupado = True
+    perro.mostrar(Estado.FELIZ, 2)
+    pasar(perro, 1.9)
+    assert perro.estado == Estado.FELIZ
+    pasar(perro, 0.2)
+    assert perro.estado == Estado.QUIETO
+
+@pytest.mark.parametrize("ocupado", [False, True])
+@pytest.mark.parametrize("x, llegada, direccion", [
+    (1500, 1500, 1), (200, 200, -1), (-50, 72, -1), (5000, 1848, 1),
+])
+def test_ir_a_llega_y_mira_hacia_alli(perro, ocupado, x, llegada, direccion):
+    perro.ocupado = ocupado
+    assert perro.ir_a(x) == llegada
+    pasar(perro, 1 / 30)
+    assert (perro.estado, perro.direccion) == (Estado.CAMINAR, direccion)
+    hasta(perro, Estado.QUIETO)
+    assert (perro.x, perro.direccion) == (llegada, direccion)
+
+def test_ir_a_con_prisa_tarda_menos():
+    tiempos = []
+    for prisa in (1.0, 2.0):
+        m = Mascota(Ajustes(), AREA, random.Random(1))
+        m.ir_a(1560, prisa)
+        tiempos.append(hasta(m, Estado.QUIETO))
+    assert tiempos[1] == pytest.approx(tiempos[0] / 2, rel=0.1)
+
+def test_la_prisa_no_se_queda_para_el_paseo_siguiente(perro):
+    perro.ir_a(1100, 3.0)
+    hasta(perro, Estado.QUIETO)
+    hasta(perro, Estado.CAMINAR)
+    antes = perro.andado
+    pasar(perro, 1 / 30)
+    assert perro.andado - antes == pytest.approx(2)
+
+def test_una_orden_no_cuenta_como_paseo_para_saltar():
+    m = Mascota(Ajustes(), AREA, random.Random(1))
+    for x in (900, 1000) * 3:
+        m.ir_a(x)
+        while m.estado == Estado.CAMINAR:
+            m.avanzar(1 / 30, [SUELO, VENTANA], AREA)
+            assert m.estado != Estado.SALTAR
+        assert m.x == x
+
+def test_ir_a_no_se_duerme_por_el_camino(perro):
+    pasar(perro, 10 * 60 - 1)
+    x = perro.ir_a(1800 if perro.x < 960 else 100)
+    pasar(perro, 2)
+    assert perro.estado == Estado.CAMINAR
+    hasta(perro, Estado.DORMIR)
+    assert perro.x == x
+
+def test_ir_a_lo_despierta_y_corta_lo_que_mostraba(perro):
+    perro.dormir()
+    perro.ir_a(1500)
+    pasar(perro, 1 / 30)
+    assert perro.estado == Estado.CAMINAR
+    perro.mostrar(Estado.PENSAR, 60)
+    perro.ir_a(200)
+    pasar(perro, 1 / 30)
+    assert perro.estado == Estado.CAMINAR
+    hasta(perro, Estado.QUIETO)
+    pasar(perro, 1)
+    assert perro.estado != Estado.DORMIR
+
+def test_ir_a_agarrado_o_en_el_aire_no_hace_nada(perro):
+    perro.agarrar(); perro.mover(300, 100)
+    assert perro.ir_a(1500) == 300
+    perro.soltar()
+    assert perro.ir_a(1500) == 300
+    pasar(perro, 2)
+    assert (perro.estado, perro.x) == (Estado.QUIETO, 300)
+
+def test_ir_a_en_pleno_salto_no_hace_nada():
+    m = Mascota(Ajustes(paseo="mucho"), AREA, random.Random(4))
+    hasta(m, Estado.SALTAR, (SUELO, VENTANA))
+    x = m.x
+    assert m.ir_a(1500) == x
+    pasar(m, 1, (SUELO, VENTANA))
+    assert (m.estado, m.y) == (Estado.QUIETO, 400)
+
+@pytest.mark.parametrize("cortar", [
+    lambda m: (m.agarrar(), m.soltar()),
+    lambda m: m.mostrar(Estado.PENSAR, 1),
+    lambda m: m.clic(),
+    lambda m: m.acariciar(),
+    lambda m: m.dormir(),
+])
+def test_lo_que_corta_una_orden_no_se_reanuda(perro, cortar):
+    perro.ir_a(1800)
+    pasar(perro, 1)
+    cortar(perro)
+    x = perro.x
+    pasar(perro, 5)
+    assert perro.x == x and perro.estado != Estado.CAMINAR
+
+def test_si_la_ventana_se_cierra_la_orden_se_pierde(perro):
+    dejar_en(perro, 300, 390, (SUELO, VENTANA))
+    perro.ocupado = True
+    perro.ir_a(600)
+    pasar(perro, 1, (SUELO, VENTANA))
+    pasar(perro, 1 / 30)
+    x = perro.x
+    assert perro.estado == Estado.CAER
+    pasar(perro, 3)
+    assert (perro.estado, perro.x, perro.y) == (Estado.QUIETO, x, 1040)
+
+def test_si_la_ventana_se_mueve_la_orden_va_con_ella(perro):
+    dejar_en(perro, 300, 390, (SUELO, VENTANA))
+    perro.ocupado = True
+    assert perro.ir_a(600) == 600
+    movida = (SUELO, Superficie(7, 500, 1100, 350))
+    pasar(perro, 1, movida)
+    assert perro.estado == Estado.CAMINAR
+    pasar(perro, 10, movida)
+    assert (perro.estado, perro.x, perro.y) == (Estado.QUIETO, 1000, 350)
+
+def test_si_la_ventana_encoge_la_orden_acaba_en_el_borde(perro):
+    dejar_en(perro, 300, 390, (SUELO, VENTANA))
+    perro.ocupado = True
+    perro.ir_a(600)
+    pasar(perro, 10, (SUELO, Superficie(7, 100, 500, 400)))
+    assert (perro.estado, perro.x) == (Estado.QUIETO, 428)
+
+# Bajar al suelo
+
+def test_bajar_al_suelo_estando_en_el_suelo(perro):
+    assert perro.bajar_al_suelo() is True
+    assert perro.estado == Estado.QUIETO
+
+@pytest.mark.parametrize("antes", [
+    lambda m: None,
+    lambda m: m.dormir(),
+    lambda m: m.mostrar(Estado.PENSAR, 60),
+    lambda m: m.ir_a(600),
+    lambda m: setattr(m, "ocupado", True),
+])
+def test_bajar_al_suelo_desde_una_ventana(perro, antes):
+    dejar_en(perro, 300, 390, (SUELO, VENTANA))
+    antes(perro)
+    x = perro.x
+    assert perro.bajar_al_suelo() is False
+    assert perro.estado == Estado.SALTAR
+    for _ in range(30 * 2):
+        perro.avanzar(1 / 30, [SUELO, VENTANA], AREA)
+        assert perro.x == x
+    assert (perro.estado, perro.y) == (Estado.QUIETO, 1040)
+    assert perro.bajar_al_suelo() is True
+
+def test_bajar_al_suelo_agarrado_no_hace_nada(perro):
+    perro.agarrar(); perro.mover(300, 100)
+    assert perro.bajar_al_suelo() is False
+    assert perro.estado == Estado.COLGADO
+
+# Energía y sopor
+
+def test_de_noche_se_duerme_antes(perro):
+    perro.sopor = 2.0
+    pasar(perro, 5 * 60 - 1)
+    assert perro.estado != Estado.DORMIR
+    pasar(perro, 2)
+    assert perro.estado == Estado.DORMIR
+
+def test_con_menos_energia_pasea_menos():
+    for semilla in range(5):
+        normal, cansado = (Mascota(Ajustes(), AREA, random.Random(semilla)) for _ in range(2))
+        cansado.energia = 0.5
+        assert hasta(cansado, Estado.CAMINAR) == pytest.approx(
+            2 * hasta(normal, Estado.CAMINAR), abs=0.1)

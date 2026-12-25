@@ -42,6 +42,7 @@ def test_guardar_y_cargar_todos_los_campos(otra_raza):
         minutos_dormir=45, globo=False, esconder_pantalla_completa=False,
         raza="otra", color="negro", nombres={"otra": "Ñoño"},
         caracter=False, perro_sorpresa=True,
+        juegos=False, pide_cosas=False, dia_noche=False, cama=True, cama_x=0.25,
     )
     guardar(ajustes)
     assert cargar() == ajustes
@@ -159,6 +160,15 @@ def test_acepta_archivo_con_marca_bom(datos):
     assert cargar() == Ajustes(tamano=3)
 
 
+def test_los_ajustes_de_la_etapa_1a_se_conservan(datos):
+    (datos / "ajustes.json").write_text(
+        '{"tamano": 3, "raza": "husky", "color": "gris", "nombres": {"husky": "Luna"}}', "utf-8")
+    a = cargar()
+    assert (a.tamano, a.raza, a.nombres) == (3, "husky", {"husky": "Luna"})
+    assert (a.juegos, a.pide_cosas, a.dia_noche) == (True, True, True)
+    assert (a.cama, a.cama_x) == (False, 0.9)
+
+
 def test_valor_malo_solo_afecta_a_su_campo(datos):
     (datos / "ajustes.json").write_text('{"tamano": 9, "velocidad": "x", "minutos_dormir": 5, "futuro": 1}', "utf-8")
     assert cargar() == Ajustes(minutos_dormir=5)
@@ -172,6 +182,9 @@ def test_valor_malo_solo_afecta_a_su_campo(datos):
     ("subir_ventanas", 0), ("globo", "no"), ("esconder_pantalla_completa", None),
     ("caracter", 0), ("perro_sorpresa", 1),
     ("raza", ["shiba"]), ("color", {}), ("nombres", ["Canela"]),
+    ("juegos", 1), ("pide_cosas", "si"), ("dia_noche", 0), ("cama", None),
+    ("cama_x", 1.1), ("cama_x", -0.1), ("cama_x", True), ("cama_x", "0.5"),
+    ("cama_x", float("nan")),
 ])
 def test_valor_no_admitido_queda_de_fabrica(datos, campo, valor):
     escribir(datos, {campo: valor})
@@ -180,6 +193,7 @@ def test_valor_no_admitido_queda_de_fabrica(datos, campo, valor):
 
 @pytest.mark.parametrize("campo, valor", [
     ("velocidad", 20), ("velocidad", 200), ("minutos_dormir", 1), ("minutos_dormir", 120),
+    ("cama_x", 0), ("cama_x", 1), ("cama_x", 0.5),
 ])
 def test_los_extremos_valen(datos, campo, valor):
     escribir(datos, {campo: valor})

@@ -35,6 +35,11 @@ class Ajustes:
     nombres: dict[str, str] = field(default_factory=dict)  # raza y nombre
     caracter: bool = True
     perro_sorpresa: bool = False
+    juegos: bool = True
+    pide_cosas: bool = True
+    dia_noche: bool = True
+    cama: bool = False
+    cama_x: float = 0.9  # parte del ancho de la pantalla, de 0 a 1
 
 
 def _es_si_o_no(valor) -> bool:
@@ -44,6 +49,10 @@ def _es_si_o_no(valor) -> bool:
 def _es_entero(valor, minimo: int, maximo: int) -> bool:
     # type() y no isinstance(): true y false también son int en Python.
     return type(valor) is int and minimo <= valor <= maximo
+
+
+def _es_parte(valor) -> bool:
+    return type(valor) in (int, float) and 0 <= valor <= 1
 
 
 # Qué admite cada campo. color y nombres se validan aparte.
@@ -58,6 +67,11 @@ _ADMITE = {
     "raza": lambda v: isinstance(v, str) and v in RAZAS,
     "caracter": _es_si_o_no,
     "perro_sorpresa": _es_si_o_no,
+    "juegos": _es_si_o_no,
+    "pide_cosas": _es_si_o_no,
+    "dia_noche": _es_si_o_no,
+    "cama": _es_si_o_no,
+    "cama_x": _es_parte,
 }
 
 
