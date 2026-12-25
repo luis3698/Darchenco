@@ -7,6 +7,10 @@ from faster_whisper import WhisperModel
 MODELOS = Path(__file__).parent / "modelos"
 # El nombre en frases enteras: con la palabra suelta, `base` se lo comía a menudo.
 CONTEXTO = "Hola, Darchenco. ¿Cómo estás, Darchenco?"
+# Sin voz, Whisper repite el contexto: se descarta por la probabilidad de que no haya voz.
+UMBRAL_SIN_VOZ = 0.3  # medido: hasta 0,04 con voz y desde 0,50 con ruido
+UMBRAL_CONFIANZA = None  # con un valor, conservaría el ruido que cree entender bien
+TEMPERATURA = 0  # un solo intento: los de repuesto tardan más y varían el resultado
 
 
 class Oido:
@@ -24,6 +28,7 @@ class Oido:
         if not audio:
             return ""
         muestras = np.frombuffer(audio, np.int16).astype(np.float32) / 32768
-        segmentos, _ = self._whisper.transcribe(muestras, language="es",
-                                                initial_prompt=CONTEXTO)
+        segmentos, _ = self._whisper.transcribe(
+            muestras, language="es", initial_prompt=CONTEXTO, temperature=TEMPERATURA,
+            no_speech_threshold=UMBRAL_SIN_VOZ, log_prob_threshold=UMBRAL_CONFIANZA)
         return " ".join(segmento.text.strip() for segmento in segmentos).strip()
