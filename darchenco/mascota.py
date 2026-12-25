@@ -74,6 +74,7 @@ class Mascota:
         self.ajustes = ajustes
         self.raza: str = ajustes.raza
         self.direccion = 1
+        self.andado = 0.0  # píxeles dados a pie, sin contar lo que lo lleva una ventana
         self._azar = azar
         self._area = area
         self._previas: list[Superficie] = []  # las del fotograma anterior
@@ -313,8 +314,10 @@ class Mascota:
         paso = self.ajustes.velocidad * self._rasgo("velocidad") * dt
         if abs(falta) > paso:
             self.x += self.direccion * paso
+            self.andado += paso
             return
         self.x = destino
+        self.andado += abs(falta)
         self._empezar_reposo()
         self._paseos += 1
         if self._paseos % PASEOS_POR_SALTO == 0:

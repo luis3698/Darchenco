@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from darchenco.ajustes import Ajustes
 from darchenco.estados import Estado
-from darchenco.globo import ANCHO_MAXIMO, Globo
+from darchenco.globo import ANCHO_MAXIMO, LETRAS_MAXIMAS, Globo
 from darchenco.mascota import Mascota
 from darchenco.superficies import Rect, Superficie
 from darchenco.ventana import VentanaPerrito, es_caricia
@@ -226,6 +226,12 @@ def test_lo_que_repite_vuelve_a_empezar(ventana, reloj):
     assert ventana.fotograma == 0
 
 
+def andar(mascota, pixeles):
+    """Lo que hace la mascota al dar un paso de ese largo."""
+    mascota.x += pixeles
+    mascota.andado += abs(pixeles)
+
+
 @pytest.mark.parametrize("tamano, pixeles", [(3, 6), (2, 4)])
 def test_al_caminar_el_paso_sigue_a_la_distancia(ventana, mascota, reloj, tamano, pixeles):
     mascota.ajustes.tamano = tamano
@@ -236,9 +242,9 @@ def test_al_caminar_el_paso_sigue_a_la_distancia(ventana, mascota, reloj, tamano
     ventana.actualizar()
     vistos = [ventana.fotograma]
     for _ in range(9):
-        mascota.x += pixeles / 2
+        andar(mascota, pixeles / 2)
         ventana.actualizar()
-        mascota.x += pixeles / 2
+        andar(mascota, pixeles / 2)
         ventana.actualizar()
         vistos.append(ventana.fotograma)
     assert vistos == [0, 1, 2, 3, 4, 5, 6, 7, 0, 1]
@@ -247,9 +253,17 @@ def test_al_caminar_el_paso_sigue_a_la_distancia(ventana, mascota, reloj, tamano
 def test_hacia_la_izquierda_el_paso_tambien_avanza(ventana, mascota):
     mascota._destino = 100.0
     ventana.actualizar()
-    mascota.x -= 13
+    andar(mascota, -13)
     ventana.actualizar()
     assert ventana.fotograma == 2
+
+
+def test_si_lo_lleva_una_ventana_no_da_pasos_de_mas(ventana, mascota):
+    mascota._destino = 1800.0
+    ventana.actualizar()
+    mascota.x += 300
+    ventana.actualizar()
+    assert ventana.fotograma == 0
 
 
 # Cambiar de perro
@@ -273,7 +287,9 @@ def otro_perro(tmp_path, monkeypatch):
 
 def test_poner_perro_cambia_al_momento_sin_moverlo(ventana, otro_perro):
     antes, sitio = imagen(ventana), ventana.geometry()
-    ventana.poner_perro("shiba", "prueba")
+    assert ventana.perro == ("shiba", "naranja")
+    assert ventana.poner_perro("shiba", "prueba")
+    assert ventana.perro == ("shiba", "prueba")
     assert imagen(ventana) != antes
     assert ventana.geometry() == sitio
 
@@ -292,7 +308,8 @@ def test_si_faltan_dibujos_sigue_el_mismo_perro(ventana, otro_perro, caplog, fal
         (otro_perro / "shiba/prueba/dormir.png").write_bytes(
             (otro_perro / "shiba/naranja/sentado.png").read_bytes())
     with caplog.at_level(logging.WARNING):
-        ventana.poner_perro("shiba", color)
+        assert not ventana.poner_perro("shiba", color)
+    assert ventana.perro == ("shiba", "naranja")
     assert imagen(ventana) == antes
     assert color in caplog.text
 
@@ -300,7 +317,9 @@ def test_si_faltan_dibujos_sigue_el_mismo_perro(ventana, otro_perro, caplog, fal
 @pytest.mark.parametrize("medidas, pixeles", [
     ('{"alcance": 0.5}', 3),
     ('{"alcance": 1.5}', 9),
-    ('{"alcance": 2}', 12),
+    ('{"alcance": 2}', 6),  # fuera de lo que usan los dibujos
+    ('{"alcance": 1.51}', 6),
+    ('{"alcance": 0.49}', 6),
     (None, 6),
     ("{", 6),
     ("[]", 6),
@@ -322,10 +341,10 @@ def test_cada_raza_tiene_su_paso(ventana, mascota, otro_perro, medidas, pixeles)
     ventana.actualizar()
     vistos = []
     for _ in range(3):
-        mascota.x += pixeles - 1
+        andar(mascota, pixeles - 1)
         ventana.actualizar()
         vistos.append(ventana.fotograma)
-        mascota.x += 1
+        andar(mascota, 1)
         ventana.actualizar()
         vistos.append(ventana.fotograma)
     assert vistos == [0, 1, 1, 2, 2, 3]
@@ -335,6 +354,7 @@ def test_arranca_con_el_de_fabrica_si_el_elegido_no_tiene_dibujos(qtbot, ventana
     otra = VentanaPerrito(MascotaEspia(Ajustes(raza="gato", color="verde")))
     qtbot.addWidget(otra)
     assert imagen(otra) == imagen(ventana)
+    assert otra.perro == ("shiba", "naranja")
     assert "gato" in caplog.text
 
 
@@ -558,6 +578,44 @@ def test_un_texto_larguisimo_se_corta_y_cabe_en_el_area(globo, texto):
     assert visto.endswith("…") and texto.startswith(visto[:-1])
     if " " in texto:
         assert visto.endswith("palabra…")
+
+
+class DocumentoEspia:
+    """Apunta lo que se manda medir."""
+
+    def __init__(self, documento):
+        self._documento = documento
+        self.medidos = []
+
+    def __getattr__(self, nombre):
+        return getattr(self._documento, nombre)
+
+    def setPlainText(self, texto):
+        self.medidos.append(len(texto))
+        self._documento.setPlainText(texto)
+
+
+@pytest.mark.parametrize("texto", ["x" * 200_000, "hola " * 40_000])
+def test_un_texto_enorme_se_recorta_antes_de_medirlo(globo, texto):
+    globo.documento = DocumentoEspia(globo.documento)
+    globo.decir(texto, QRect(888, 896, 144, 144), AREA_QT)
+    assert max(globo.documento.medidos) <= LETRAS_MAXIMAS + 2  # y los puntos suspensivos
+    assert globo.documento.toPlainText().endswith("…")
+
+
+def test_un_texto_recortado_lo_dice_aunque_quepa(globo):
+    globo.decir("i" * 5000, QRect(888, 4896, 144, 144), QRect(0, 0, 1920, 5040))
+    visto = globo.documento.toPlainText()
+    assert visto == "i" * LETRAS_MAXIMAS + "…"
+
+
+def test_al_seguir_al_perrito_no_se_vuelve_a_medir(globo):
+    globo.documento = DocumentoEspia(globo.documento)
+    globo.decir(FRASE, QRect(888, 896, 144, 144), AREA_QT)
+    medidos = len(globo.documento.medidos)
+    x = globo.x()
+    globo.decir(FRASE, QRect(788, 896, 144, 144), AREA_QT)
+    assert globo.x() == x - 100 and len(globo.documento.medidos) == medidos
 
 
 def punta_del_pico(globo, fila):

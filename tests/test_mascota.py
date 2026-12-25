@@ -343,3 +343,16 @@ def test_area_mas_estrecha_que_el_perrito(perro):
     area = Rect(0, 0, 100, 1040)
     pasar(perro, 60, (Superficie(0, 0, 100, 1040),), area)
     assert (perro.x, perro.y) == (50, 1040)
+
+
+def test_lo_andado_no_cuenta_lo_que_lo_lleva_la_ventana(perro):
+    dejar_en(perro, 300, 390, (SUELO, VENTANA))
+    antes = perro.andado
+    perro._destino = 600.0
+    perro.avanzar(0.1, [SUELO, VENTANA], AREA)
+    paso = perro.andado - antes
+    assert paso == pytest.approx(6)
+    x = perro.x
+    perro.avanzar(0.1, [SUELO, Superficie(7, 150, 750, 400)], AREA)
+    assert perro.x == pytest.approx(x + 50 + 6)
+    assert perro.andado - antes == pytest.approx(12)

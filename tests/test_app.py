@@ -23,7 +23,8 @@ from darchenco.ventana import VentanaPerrito
 NAVIDAD, SAN_ESTEBAN = date(2026, 12, 25), date(2026, 12, 26)
 DOS_PERROS = {
     raza.id: raza for raza in (
-        Raza("shiba", "Shiba", {"naranja": "Naranja", "negro": "Negro"}, 1.0, 1.0, 1.0),
+        Raza("shiba", "Shiba", {"naranja": "Naranja", "crema": "Crema", "sin_dibujos": "Azul"},
+             1.0, 1.0, 1.0),
         Raza("pug", "Pug", {"crema": "Crema"}, 1.0, 1.0, 1.0),
     )
 }
@@ -57,7 +58,11 @@ class VentanaSinVerse(sin_verse(VentanaPerrito)):
 
     def poner_perro(self, raza, color):
         self.perros.append((raza, color))
+        if color == "sin_dibujos":
+            return False
         super().poner_perro("shiba", "naranja")
+        self.perro = raza, color
+        return True
 
 
 class Mundo:
@@ -79,6 +84,7 @@ class Mundo:
         return self.ventanas
 
     def hay_pantalla_completa(self, excluir):
+        self.excluidas_completa = excluir
         if isinstance(self.pantalla_completa, Exception):
             raise self.pantalla_completa
         return self.pantalla_completa
@@ -108,6 +114,7 @@ def arrancar(qapp, monkeypatch, tmp_path, mundo):
             guardar(ajustes)
         a = app.Aplicacion([], reloj=lambda: mundo.ahora, hoy=lambda: mundo.dia)
         abiertas.append(a)
+        assert a.reservar()
         a.preparar()
         return a
 
@@ -293,10 +300,56 @@ def test_elegir_perro_y_color_sin_moverlo(dos_perros, darchenco, ajustes_abierto
     assert darchenco.mascota.raza == "pug"
     assert list(ajustes_abiertos.colores) == ["crema"]
     ajustes_abiertos.galeria.tarjetas["shiba"].click()
-    ajustes_abiertos.colores["negro"].click()
-    assert darchenco.ventana.perros[-1] == ("shiba", "negro")
-    assert (cargar().raza, cargar().color) == ("shiba", "negro")
+    ajustes_abiertos.colores["crema"].click()
+    assert darchenco.ventana.perros[-1] == ("shiba", "crema")
+    assert (cargar().raza, cargar().color) == ("shiba", "crema")
     assert (darchenco.mascota.x, darchenco.mascota.y) == sitio
+
+
+def test_un_color_sin_dibujos_deja_todo_como_estaba(dos_perros, arrancar):
+    a = arrancar(Ajustes(color="crema", nombres={"shiba": "Canela"}))
+    a.abrir_ajustes()
+    cara = a.icono.icon().cacheKey()
+    a.panel.colores["sin_dibujos"].click()
+    assert a.ventana.perro == ("shiba", "crema") and a.mascota.raza == "shiba"
+    assert (cargar().raza, cargar().color) == ("shiba", "crema")
+    assert a.panel.colores["crema"].isChecked()
+    assert a.panel.nombre.text() == "Canela"
+    assert a.icono.icon().cacheKey() == cara and not a.icono.icon().isNull()
+
+
+def test_arranca_con_un_color_sin_dibujos(dos_perros, arrancar):
+    a = arrancar(Ajustes(color="sin_dibujos", tamano=2))
+    assert a.ventana.perro == ("shiba", "naranja")
+    assert not a.icono.icon().isNull()
+    a.abrir_ajustes()
+    assert a.panel.colores["naranja"].isChecked()
+    assert a.ajustes == Ajustes(tamano=2)
+
+
+def test_la_sorpresa_sin_dibujos_no_se_reintenta_cada_segundo(
+        dos_perros, arrancar, monkeypatch, mundo):
+    a = arrancar(Ajustes(color="crema"))
+    monkeypatch.setattr(modulo_ajustes, "raza_del_dia", lambda dia: ("shiba", "sin_dibujos"))
+    a.aplicar(replace(a.ajustes, perro_sorpresa=True))
+    puestos = len(a.ventana.perros)
+    a.cada_segundo()
+    assert len(a.ventana.perros) == puestos
+    assert a.ventana.perro == ("shiba", "crema") and cargar().color == "crema"
+
+
+def test_solo_cambiar_de_perro_rehace_los_iconos(
+        dos_perros, darchenco, ajustes_abiertos, monkeypatch):
+    hechos = []
+    for modulo in (panel, icono):
+        original = modulo.icono_de
+        monkeypatch.setattr(modulo, "icono_de",
+                            lambda *perro, f=original: hechos.append(perro) or f(*perro))
+    ajustes_abiertos.velocidad.setValue(150)
+    ajustes_abiertos.nombre.textEdited.emit("Canela")
+    assert hechos == []
+    ajustes_abiertos.colores["crema"].click()
+    assert set(hechos) == {("shiba", "crema")}
 
 
 def test_la_sorpresa_cambia_de_perro_a_medianoche(
@@ -500,6 +553,43 @@ def test_oculto_no_da_pasos(darchenco):
     assert darchenco.temporizador.isActive()
 
 
+def test_el_menu_dice_lo_que_se_ve_en_pantalla_completa(darchenco, mundo):
+    mundo.pantalla_completa = True
+    darchenco.cada_segundo()
+    i = abrir_menu(darchenco)
+    assert i.ver.text() == "Mostrar a Darchenco"
+    assert not i.animaciones.isEnabled() and not i.dormir.isEnabled()
+    # Con el menú abierto deja de haber pantalla completa y vuelve él solo.
+    mundo.pantalla_completa = False
+    darchenco.cada_segundo()
+    i.ver.trigger()
+    assert darchenco.ventana.isVisible()  # hace lo que ponía
+
+
+@pytest.mark.parametrize("vuelve_entre_medias", [False, True])
+def test_doble_clic_en_pantalla_completa_no_lo_deja_oculto(
+        darchenco, mundo, vuelve_entre_medias):
+    mundo.pantalla_completa = True
+    darchenco.cada_segundo()
+    if vuelve_entre_medias:  # el primer clic ya saca de la pantalla completa
+        mundo.pantalla_completa = False
+        darchenco.cada_segundo()
+        mundo.ahora += 0.3
+    darchenco.icono.activated.emit(QSystemTrayIcon.DoubleClick)
+    mundo.pantalla_completa = False
+    darchenco.cada_segundo()
+    assert darchenco.ventana.isVisible()
+    mundo.ahora += 5
+    darchenco.icono.activated.emit(QSystemTrayIcon.DoubleClick)
+    assert not darchenco.ventana.isVisible()
+
+
+def test_la_pantalla_completa_no_cuenta_las_ventanas_propias(darchenco, mundo):
+    darchenco.cada_segundo()
+    assert mundo.excluidas_completa == {
+        int(darchenco.ventana.winId()), int(darchenco.globo.winId())}
+
+
 # Ritmo y pasos
 
 
@@ -656,6 +746,24 @@ def test_salir_para_guarda_y_quita_el_icono(darchenco, monkeypatch, tmp_path, qt
     assert not darchenco.ventana.isVisible() and not darchenco.servidor.isListening()
 
 
+@pytest.mark.parametrize("oculto", [False, True])
+def test_salir_con_algo_a_medio_escribir_lo_guarda_y_no_reaparece(
+        darchenco, ajustes_abiertos, oculto):
+    if oculto:
+        darchenco.ocultar()
+    vistos = []
+    darchenco.ventana.showEvent = lambda evento: vistos.append(evento)
+    minutos = ajustes_abiertos.minutos
+    minutos.lineEdit().setText("45")
+    darchenco.cerrar()
+    assert cargar().minutos_dormir == 45
+    assert vistos == []
+    # Nada de lo que llegue tarde lo vuelve a enseñar.
+    darchenco.mostrar()
+    darchenco.aplicar(replace(darchenco.ajustes, tamano=2))
+    assert not darchenco.ventana.isVisible() and not darchenco.temporizador.isActive()
+
+
 def test_el_registro_va_a_la_carpeta_y_no_crece_sin_fin(darchenco, tmp_path):
     logging.getLogger("darchenco.prueba").warning("algo raro")
     assert "algo raro" in (tmp_path / "registro.log").read_text("utf-8")
@@ -671,14 +779,47 @@ def test_un_error_inesperado_acaba_en_el_registro(darchenco, tmp_path):
     assert (tmp_path / "registro.log").read_text("utf-8").count("ValueError: inesperado") == 1
 
 
-def test_si_no_puede_arrancar_lo_anota_y_termina_con_error(arrancar, monkeypatch, tmp_path):
+@pytest.fixture
+def cajas(monkeypatch):
+    """Lo que dirían los avisos, sin enseñarlos."""
+    vistas = []
+    monkeypatch.setattr(app.QMessageBox, "exec", lambda self: vistas.append(
+        f"{self.text()} {self.informativeText()}"))
+    return vistas
+
+
+def test_si_no_puede_arrancar_lo_anota_y_dice_donde(arrancar, cajas, monkeypatch, tmp_path):
     def falla(*_):
         raise RuntimeError("sin dibujos")
-    a = app.Aplicacion([])
     monkeypatch.setattr(app, "VentanaPerrito", falla)
-    assert a.iniciar() == 1
-    a.cerrar()
-    assert "sin dibujos" in (tmp_path / "registro.log").read_text("utf-8")
+    assert app.Aplicacion([]).iniciar() == 1
+    ruta = tmp_path / "registro.log"
+    assert "sin dibujos" in ruta.read_text("utf-8")
+    assert len(cajas) == 1
+    assert "no ha podido arrancar" in cajas[0] and str(ruta) in cajas[0]
+
+
+def test_lo_que_falle_al_buscar_otra_copia_queda_en_el_registro(
+        arrancar, cajas, monkeypatch, tmp_path):
+    def falla():
+        raise RuntimeError("sin usuario")
+    monkeypatch.setattr(app, "nombre_servidor", falla)
+    assert app.Aplicacion([]).iniciar() == 1
+    assert "sin usuario" in (tmp_path / "registro.log").read_text("utf-8")
+    assert len(cajas) == 1
+
+
+def test_un_error_en_marcha_llega_al_registro_y_sigue(arrancar, tmp_path):
+    def falla():
+        raise ValueError("en un clic")
+    antes = sys.excepthook
+    a = app.Aplicacion([])
+    for ms in (0, 10):
+        QTimer.singleShot(ms, falla)
+    QTimer.singleShot(100, lambda: a.salir())
+    assert a.iniciar() == 0
+    assert (tmp_path / "registro.log").read_text("utf-8").count("ValueError: en un clic") == 1
+    assert sys.excepthook is antes
 
 
 def test_la_cara_se_recorta_de_su_propio_dibujo():

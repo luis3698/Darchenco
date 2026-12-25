@@ -9,6 +9,7 @@ from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QPainter, QPalett
 from PySide6.QtWidgets import QWidget
 
 ANCHO_MAXIMO = 280
+LETRAS_MAXIMAS = 3000  # más no cabe en la pantalla, y medirlo es muy lento
 PIXEL = 3  # lado de cada píxel del dibujo, como el perrito a su tamaño de fábrica
 MARGEN = 4 * PIXEL  # del borde al texto
 PICO = 4 * PIXEL  # alto del pico que señala al perrito
@@ -34,6 +35,7 @@ class Globo(QWidget):
         letra.setPixelSize(LETRA)
         self.documento.setDefaultFont(letra)
         self.hueco = QRect()  # donde se escribe el texto
+        self._escrito: tuple[str, int] | None = None  # texto y alto ya medidos
         self._pico_x = 0
         self._pico_arriba = False
         self._cierre = QTimer(self, singleShot=True)
@@ -70,6 +72,11 @@ class Globo(QWidget):
 
     def _escribir(self, texto: str, alto: int) -> None:
         """Pone el texto y, si no cabe en ese alto, lo corta en una palabra."""
+        if (texto, alto) == self._escrito:
+            return  # solo ha cambiado de sitio
+        self._escrito = texto, alto
+        if len(texto) > LETRAS_MAXIMAS:
+            texto = texto[:LETRAS_MAXIMAS].rstrip() + "…"
         self._medir(texto)
         if self.hueco.height() <= alto:
             return

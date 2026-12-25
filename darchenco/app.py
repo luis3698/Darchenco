@@ -8,6 +8,7 @@ import time
 import traceback
 from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date
 from getpass import getuser
 from logging.handlers import RotatingFileHandler
@@ -16,7 +17,7 @@ from PySide6.QtCore import (QEvent, QLibraryInfo, QLocale, QLockFile, QObject, Q
                             QTimer, QTranslator, QUrl)
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from darchenco.ajustes import Ajustes, cargar, carpeta_datos, guardar, perro_actual
 from darchenco.estados import Estado
@@ -33,6 +34,9 @@ RITMO_MOVIMIENTO, RITMO_REPOSO, RITMO_DORMIDO = 30, 10, 4
 EN_MOVIMIENTO = {Estado.CAMINAR, Estado.SALTAR, Estado.CAER, Estado.COLGADO}
 SEGUNDOS_ATENTO = 1.0  # tras tocarlo con el ratón, al ritmo más alto
 SEGUNDOS_ENTRE_VENTANAS = 0.2
+# Al hacer doble clic en el icono puede acabar la pantalla completa y volver el
+# perrito a mitad del gesto; durante este tiempo se entiende que se quería verlo.
+SEGUNDOS_TRAS_PANTALLA_COMPLETA = 2.0
 BYTES_REGISTRO = 1024 * 1024
 _RATON = {QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseMove}
 
@@ -63,22 +67,26 @@ class Aplicacion(QObject):
 
     def iniciar(self) -> int:
         """Vive hasta que se elige Salir. Si ya hay otra copia, la enseña y termina."""
-        if not self._ser_la_unica():
-            return 0
         self._gancho_anterior, sys.excepthook = sys.excepthook, self._al_fallar
         try:
+            if not self.reservar():
+                self.cerrar()
+                return 0
             self.preparar()
         except Exception:
             registro.exception("Darchenco no ha podido arrancar")
             self.cerrar()
+            self._avisar_de_fallo()
             return 1
         return self.qt.exec()
 
+    def reservar(self) -> bool:
+        """Abre el registro y se queda como única copia. Falso si ya había otra."""
+        self._abrir_registro()
+        return self._ser_la_unica()
+
     def preparar(self) -> None:
         """Crea todo y saluda, sin quedarse esperando."""
-        self._abrir_registro()
-        if not self.servidor.isListening() and not self._ser_la_unica():
-            registro.warning("Ya hay otra copia en marcha")
         self.qt.setApplicationName("Darchenco")
         self.qt.setQuitOnLastWindowClosed(False)
         self._traducir()
@@ -88,6 +96,7 @@ class Aplicacion(QObject):
         self._oculto = False  # a mano
         self._no_molestar = False
         self._pantalla_completa = False
+        self._fin_completa = -SEGUNDOS_TRAS_PANTALLA_COMPLETA
         self._area = self._zona()
         self._ventanas: list[Ventana] = []
         self._ultima_mirada = -SEGUNDOS_ENTRE_VENTANAS
@@ -102,14 +111,18 @@ class Aplicacion(QObject):
         self.ventana.installEventFilter(self)
         self.globo = Globo()
         self.icono = Icono()
-        self.icono.cambio_visible_pedido.connect(self._alternar_visible)
+        self.icono.visible_pedido.connect(self._poner_visible)
+        self.icono.doble_clic.connect(self._alternar_visible)
         self.icono.no_molestar_pedido.connect(self.poner_no_molestar)
         self.icono.cambio_sueno_pedido.connect(self._alternar_sueno)
         self.icono.animacion_pedida.connect(self._ensenar)
         self.icono.ajustes_pedidos.connect(self.abrir_ajustes)
         self.icono.salida_pedida.connect(self.salir)
         self.icono.menu.aboutToShow.connect(self._refrescar_menu)
-        self._perro: tuple[str, str] | None = None
+        self._perro: tuple[str, str] | None = None  # el que se ve
+        self._rechazado: tuple[str, str] | None = None  # al que le faltan dibujos
+        if self.ventana.perro is None:
+            raise RuntimeError("No se han encontrado los dibujos del perrito")
         self._poner_perro()
 
         self.temporizador = QTimer(self, timerType=Qt.PreciseTimer)
@@ -141,7 +154,10 @@ class Aplicacion(QObject):
         """Lo para y lo guarda todo. También si Windows cierra la sesión."""
         if self._cerrada:
             return
-        self._cerrada = True
+        if self.panel:
+            with self._sin_parar():
+                self.panel.terminar_de_escribir()
+        self._cerrada = True  # desde aquí nada vuelve a mostrarse
         self.servidor.close()
         if self._preparada:
             for temporizador in (self.temporizador, self.segundero, self._tras_raton):
@@ -200,13 +216,21 @@ class Aplicacion(QObject):
         try:
             self.archivo_registro = RotatingFileHandler(
                 self._carpeta() / "registro.log", maxBytes=BYTES_REGISTRO, backupCount=1,
-                encoding="utf-8")
+                encoding="utf-8", delay=True)
         except OSError:
             registro.warning("No se puede escribir el registro", exc_info=True)
             return
         self.archivo_registro.setFormatter(
             logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         logging.getLogger("darchenco").addHandler(self.archivo_registro)
+
+    def _avisar_de_fallo(self) -> None:
+        caja = QMessageBox(QMessageBox.Critical, "Darchenco", "Darchenco no ha podido arrancar.")
+        ruta = self.archivo_registro and self.archivo_registro.baseFilename
+        if ruta and os.path.exists(ruta):
+            caja.setInformativeText(f"Los detalles están en este archivo:\n{ruta}")
+        caja.addButton("Cerrar", QMessageBox.AcceptRole)
+        caja.exec()
 
     def apuntar(self, error: BaseException) -> None:
         """Anota el error la primera vez; repetido en el mismo sitio no aporta nada."""
@@ -261,10 +285,14 @@ class Aplicacion(QObject):
 
     def cada_segundo(self) -> None:
         """Lo que hay que vigilar también cuando está escondido."""
+        if self._cerrada:
+            return
         completa = False  # si Windows no contesta, mejor a la vista
         with self._sin_parar():
             completa = (self.ajustes.esconder_pantalla_completa
                         and hay_pantalla_completa(self._propias()))
+        if self._pantalla_completa and not completa:
+            self._fin_completa = self._reloj()
         self._pantalla_completa = completa
         with self._sin_parar():
             if self._poner_perro() and self.panel:
@@ -329,15 +357,20 @@ class Aplicacion(QObject):
         """Sin icono no habría desde dónde volver a mostrarlo."""
         return self.icono.hay_bandeja()
 
-    def _alternar_visible(self) -> None:
-        if self._oculto or self._no_molestar:
+    def _poner_visible(self, ver: bool) -> None:
+        if ver:
             self.mostrar()
         else:
             self.ocultar()
 
+    def _alternar_visible(self) -> None:
+        recien_vuelto = (
+            self._reloj() - self._fin_completa < SEGUNDOS_TRAS_PANTALLA_COMPLETA)
+        self._poner_visible(not self.ventana.isVisible() or recien_vuelto)
+
     def _revisar_visible(self) -> None:
         ver = not (self._oculto or self._no_molestar or self._pantalla_completa)
-        if ver == self.ventana.isVisible():
+        if self._cerrada or ver == self.ventana.isVisible():
             return
         if ver:
             self._ultimo_paso = self._reloj()
@@ -371,7 +404,7 @@ class Aplicacion(QObject):
 
     def _refrescar_menu(self) -> None:
         self.icono.refrescar(
-            se_ve=not (self._oculto or self._no_molestar),
+            se_ve=self.ventana.isVisible(),
             ocultable=self._se_puede_ocultar(),
             no_molestar=self._no_molestar,
             duerme=self.mascota.estado == Estado.DORMIR)
@@ -412,9 +445,13 @@ class Aplicacion(QObject):
 
     def aplicar(self, ajustes: Ajustes) -> None:
         """Pone en marcha esos ajustes y los guarda."""
+        if self._cerrada:
+            return
         self.ajustes = self.mascota.ajustes = ajustes
-        self._guardar()
+        self._rechazado = None  # por si ya tiene sus dibujos
         self._poner_perro()
+        ajustes = self.ajustes
+        self._guardar()
         if not ajustes.globo:
             self.globo.hide()
         if not ajustes.esconder_pantalla_completa:
@@ -436,14 +473,22 @@ class Aplicacion(QObject):
             self.panel.aviso.setVisible(self._por_guardar)
 
     def _poner_perro(self) -> bool:
-        """El elegido o el que toque hoy. Devuelve si ha cambiado."""
-        perro = perro_actual(self.ajustes, self._hoy())
+        """El elegido o el que toque hoy. Devuelve si ha cambiado.
+
+        Si le faltan dibujos, sigue en todas partes el que había.
+        """
+        pedido = perro_actual(self.ajustes, self._hoy())
+        if pedido not in (self.ventana.perro, self._rechazado):
+            if not self.ventana.poner_perro(*pedido):
+                self._rechazado = pedido
+        raza, color = perro = self.ventana.perro
+        if pedido != perro and not self.ajustes.perro_sorpresa:
+            self.ajustes = self.mascota.ajustes = replace(self.ajustes, raza=raza, color=color)
         if perro == self._perro:
             return False
         self._perro = perro
-        self.mascota.raza = perro[0]
-        self.ventana.poner_perro(*perro)
-        self.icono.poner_cara(*perro)
+        self.mascota.raza = raza
+        self.icono.poner_cara(raza, color)
         return True
 
     def _abrir_carpeta(self) -> None:

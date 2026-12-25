@@ -9,7 +9,7 @@ import logging
 import time
 from collections.abc import Callable
 from ctypes import wintypes
-from math import floor, inf
+from math import floor
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, Signal
@@ -24,6 +24,7 @@ DIBUJOS = Path(__file__).parent / "dibujos"
 ARRASTRE_MINIMO = 6  # píxeles; hasta aquí es un clic
 # El paso está dibujado para que las patas no resbalen a este tamaño y velocidad.
 LADO_DEL_PASO, VELOCIDAD_DEL_PASO = 144, 60
+ALCANCE_MINIMO, ALCANCE_MAXIMO = 0.5, 1.5  # los que usan los dibujos
 
 CAMBIOS_CARICIA = 3
 RECORRIDO_CARICIA = 10  # píxeles en cada sentido
@@ -72,7 +73,7 @@ def _leer_alcance(raza: str) -> float:
     ruta = DIBUJOS / raza / "medidas.json"
     try:
         alcance = json.loads(ruta.read_text("utf-8"))["alcance"]
-        if type(alcance) in (int, float) and 0 < alcance < inf:
+        if type(alcance) in (int, float) and ALCANCE_MINIMO <= alcance <= ALCANCE_MAXIMO:
             return alcance
     except FileNotFoundError:
         return 1.0
@@ -108,7 +109,8 @@ class VentanaPerrito(QWidget):
         self._estado: Estado | None = None
         self._desde = 0.0  # cuándo empezó el estado
         self._recorrido = 0.0  # lo andado desde entonces
-        self._x_previa = mascota.x
+        self._andado_previo = mascota.andado
+        self.perro: tuple[str, str] | None = None  # raza y color que se ven
         self.fotograma = 0
 
         self._pulsado: QPointF | None = None  # dónde se pulsó el botón izquierdo
@@ -117,20 +119,21 @@ class VentanaPerrito(QWidget):
         self._sin_captura = False  # Windows ya no avisará si se suelta fuera
         self._roces: list[tuple[float, float]] = []  # el puntero pasando por encima
 
-        self.poner_perro(mascota.ajustes.raza, mascota.ajustes.color)
-        if not self._tiras:
+        if not self.poner_perro(mascota.ajustes.raza, mascota.ajustes.color):
             self.poner_perro(Ajustes.raza, Ajustes.color)
 
-    def poner_perro(self, raza: str, color: str) -> None:
-        """Cambia los dibujos al momento. Si no están, sigue el perro que había."""
+    def poner_perro(self, raza: str, color: str) -> bool:
+        """Cambia los dibujos al momento. Si no están, sigue el que había y da falso."""
         try:
             self._tiras = _leer_tiras(raza, color, self._animaciones)
         except ValueError as error:
             _registro.warning("No se puede poner el perro %s %s: %s", raza, color, error)
-            return
+            return False
+        self.perro = raza, color
         self._alcance = _leer_alcance(raza)
         self._ampliados.clear()
         self.actualizar()
+        return True
 
     def actualizar(self) -> None:
         """Pone en pantalla el estado actual de la mascota, si algo ha cambiado."""
@@ -152,7 +155,8 @@ class VentanaPerrito(QWidget):
 
     def _elegir_fotograma(self) -> int:
         mascota, ahora = self._mascota, self._reloj()
-        avance, self._x_previa = abs(mascota.x - self._x_previa), mascota.x
+        # Lo que da de paso él; si lo lleva una ventana, las patas no corren.
+        avance, self._andado_previo = mascota.andado - self._andado_previo, mascota.andado
         if mascota.estado != self._estado:
             self._estado = mascota.estado
             self._desde = ahora

@@ -29,34 +29,42 @@ ANIMACIONES = {
 }
 
 
-def cara(raza: str, color: str, lado: int) -> QPixmap:
+def _recortar(raza: str, color: str) -> QImage:
     """La cara de ese perro, recortada de su dibujo. Vacía si no está."""
     dibujo = QImage(str(DIBUJOS / raza / color / "quieto.png"))
     if dibujo.isNull():
-        return QPixmap()
+        return dibujo
     # Mira a la derecha: la cabeza es la esquina superior derecha de lo pintado.
     opacos = [(x, y) for y in range(LADO_DIBUJO) for x in range(LADO_DIBUJO)
               if dibujo.pixelColor(x, y).alpha()]
     izquierda = max(x for x, _ in opacos) + 1 - LADO_CARA
     arriba = min(y for x, y in opacos if x >= izquierda)  # sin contar la cola
     recorte = dibujo.copy(QRect(izquierda, arriba, LADO_CARA, LADO_CARA))
-    # Primero se amplía sin suavizar, para que al ajustar no quede borroso.
-    grande = recorte.scaled(recorte.size() * 8)
+    # Se amplía sin suavizar, para que al ajustar el tamaño no quede borroso.
+    return recorte.scaled(recorte.size() * 8)
+
+
+def _ajustar(grande: QImage, lado: int) -> QPixmap:
     return QPixmap.fromImage(
         grande.scaled(lado, lado, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
 
 
+def cara(raza: str, color: str, lado: int) -> QPixmap:
+    return _ajustar(_recortar(raza, color), lado)
+
+
 def icono_de(raza: str, color: str) -> QIcon:
-    icono = QIcon()
+    icono, grande = QIcon(), _recortar(raza, color)
     for lado in TAMANOS:
-        icono.addPixmap(cara(raza, color, lado))
+        icono.addPixmap(_ajustar(grande, lado))
     return icono
 
 
 class Icono(QSystemTrayIcon):
     """No decide nada: avisa de lo que se pide y enseña lo que se le dice."""
 
-    cambio_visible_pedido = Signal()  # mostrar u ocultar
+    visible_pedido = Signal(bool)  # mostrar u ocultar, según lo que ponga el menú
+    doble_clic = Signal()
     no_molestar_pedido = Signal(bool)
     cambio_sueno_pedido = Signal()  # dormir o despertar
     animacion_pedida = Signal(Estado)
@@ -66,8 +74,10 @@ class Icono(QSystemTrayIcon):
     def __init__(self):
         super().__init__()
         self.setToolTip("Darchenco")
+        self._se_ve = True  # lo último que se le dijo
         self.menu = QMenu()
-        self.ver = self._accion("Ocultar a Darchenco", self.cambio_visible_pedido)
+        self.ver = self.menu.addAction("Ocultar a Darchenco")
+        self.ver.triggered.connect(lambda: self.visible_pedido.emit(not self._se_ve))
         self.no_molestar = self.menu.addAction("No molestar")
         self.no_molestar.setCheckable(True)
         self.no_molestar.triggered.connect(self.no_molestar_pedido)
@@ -99,6 +109,7 @@ class Icono(QSystemTrayIcon):
 
     def refrescar(self, se_ve: bool, ocultable: bool, no_molestar: bool, duerme: bool) -> None:
         """Ajusta los textos a lo que pasa ahora. Lo que no serviría queda apagado."""
+        self._se_ve = se_ve
         self.ver.setText("Ocultar a Darchenco" if se_ve else "Mostrar a Darchenco")
         self.ver.setEnabled(ocultable)
         self.no_molestar.setChecked(no_molestar)
@@ -109,4 +120,4 @@ class Icono(QSystemTrayIcon):
 
     def _al_pulsar(self, motivo) -> None:
         if motivo == QSystemTrayIcon.DoubleClick:
-            self.cambio_visible_pedido.emit()
+            self.doble_clic.emit()

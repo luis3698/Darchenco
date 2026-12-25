@@ -179,6 +179,7 @@ class Panel(QWidget):
         self.setWindowTitle("Ajustes de Darchenco")
         self._ajustes = ajustes
         self._raza: str | None = None  # la que se ve ahora
+        self._color: str | None = None
         self._refrescando = False
 
         self.aviso = QLabel("No se han podido guardar los ajustes. Se volverá a intentar; "
@@ -377,6 +378,9 @@ class Panel(QWidget):
         raza, color = perro
         self._refrescando = True
         try:
+            if perro != (self._raza, self._color):
+                self.setWindowIcon(icono_de(raza, color))
+            self._color = color
             if raza != self._raza:
                 self._raza = raza
                 self._montar_colores(RAZAS[raza])
@@ -398,7 +402,6 @@ class Panel(QWidget):
             self.subir_ventanas.setChecked(ajustes.subir_ventanas)
             self.globo.setChecked(ajustes.globo)
             self.esconder.setChecked(ajustes.esconder_pantalla_completa)
-            self.setWindowIcon(icono_de(raza, color))
         finally:
             self._refrescando = False
 
@@ -439,8 +442,12 @@ class Panel(QWidget):
         if dentro and con_teclado:
             self.zona.ensureWidgetVisible(control)
 
+    def terminar_de_escribir(self) -> None:
+        """Lo escrito vale aunque no se pulse Intro."""
+        self.minutos.interpretText()
+
     def closeEvent(self, evento) -> None:
-        self.minutos.interpretText()  # lo escrito vale aunque no se pulse Intro
+        self.terminar_de_escribir()
         super().closeEvent(evento)
 
 
