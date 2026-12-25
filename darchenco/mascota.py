@@ -115,6 +115,11 @@ class Mascota:
             return Estado.CAMINAR
         return self._gesto
 
+    @property
+    def mostrando(self) -> bool:
+        """Si enseña una animación sin moverse, por mostrar()."""
+        return self._mostrado is not None and self.estado == self._mostrado
+
     def avanzar(self, dt: float, superficies: list[Superficie], area: Rect) -> None:
         dt = min(max(dt, 0.0), DT_MAXIMO)
         self._area = area

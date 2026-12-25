@@ -609,3 +609,16 @@ def test_el_globo_tiene_esquinas_recortadas_y_texto_oscuro_sobre_claro(globo):
              for x in range(dentro.left(), dentro.right())
              for y in range(dentro.top(), dentro.bottom())]
     assert max(luces) > 230 and min(luces) < 80
+
+
+def test_caminar_en_ver_animaciones_mueve_las_patas_sin_andar(ventana, mascota, reloj):
+    mascota.mostrar(Estado.CAMINAR)
+    ventana.actualizar()
+    x = mascota.x
+    vistos = set()
+    for _ in range(8):
+        reloj.ahora += 0.1
+        ventana.actualizar()
+        vistos.add(ventana.fotograma)
+    assert vistos == set(range(8))
+    assert mascota.x == x

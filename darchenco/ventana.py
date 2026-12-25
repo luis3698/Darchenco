@@ -160,7 +160,7 @@ class VentanaPerrito(QWidget):
         else:
             self._recorrido += avance
         animacion = self._animaciones[self._estado]
-        if self._estado == Estado.CAMINAR:
+        if self._estado == Estado.CAMINAR and not mascota.mostrando:
             # Según lo andado y no según el tiempo, para que las patas no resbalen.
             paso = (VELOCIDAD_DEL_PASO * animacion["ms"] / 1000
                     * self._lado / LADO_DEL_PASO * self._alcance)
