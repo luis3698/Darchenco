@@ -152,7 +152,7 @@ PIEZAS = {raza: import_module(f"darchenco.dibujos.perros.{raza}").PERRO for raza
     "corgi",
     "golden",
     "husky",
-    # "labrador",
+    "labrador",
     # "pastor_aleman",
     # "rottweiler",
     # "dalmata",
