@@ -1,7 +1,7 @@
-"""Razas del perrito: los colores y las piezas propias de cada una.
+"""Razas del perrito: las piezas propias de cada una y sus colores de pelo.
 
 Las poses, el paso y los tiempos son comunes y están en `generar.py`. Para añadir una raza
-basta con crear otra `Raza` y apuntarla en `RAZAS`.
+basta con crear otra `Raza` y apuntarla en `RAZAS`; un color nuevo es otra paleta en `colores`.
 """
 
 from dataclasses import dataclass
@@ -16,7 +16,8 @@ class Cuerpo:
 
 @dataclass(frozen=True)
 class Raza:
-    paleta: dict    # letra -> color; 16 como máximo. K N W P M C G R Y y O (pelo) son fijas
+    colores: dict   # nombre -> paleta {letra: color}, de 16 como máximo. Las piezas comunes
+                    # usan K N W P M C G R Y y O (el pelo): toda paleta debe tenerlas
     cabeza: list    # 23x17, con la cara mirando un poco a la derecha
     orejas: dict    # izquierdas: normal, arriba y baja; la última fila se mete en la cabeza
     cola: list      # la última fila es la que toca el lomo
@@ -28,20 +29,22 @@ class Raza:
 
 
 SHIBA = Raza(
-    paleta={
-        "K": "#4a2a2e",  # borde
-        "O": "#ee9440",  # naranja
-        "o": "#cf7030",  # naranja en sombra
-        "L": "#f9b765",  # naranja con luz
-        "C": "#fff3dc",  # crema
-        "c": "#ecd2ab",  # crema en sombra
-        "N": "#251a24",  # ojos y nariz
-        "W": "#ffffff",  # brillos
-        "P": "#f08f8c",  # orejas por dentro y lengua
-        "M": "#8c3440",  # interior de la boca
-        "R": "#2f9c95",  # collar
-        "Y": "#ffd45e",  # chapa del collar
-        "G": "#bfe6f2",  # cristal de las gafas
+    colores={
+        "naranja": {
+            "K": "#4a2a2e",  # borde
+            "O": "#ee9440",  # naranja
+            "o": "#cf7030",  # naranja en sombra
+            "L": "#f9b765",  # naranja con luz
+            "C": "#fff3dc",  # crema
+            "c": "#ecd2ab",  # crema en sombra
+            "N": "#251a24",  # ojos y nariz
+            "W": "#ffffff",  # brillos
+            "P": "#f08f8c",  # orejas por dentro y lengua
+            "M": "#8c3440",  # interior de la boca
+            "R": "#2f9c95",  # collar
+            "Y": "#ffd45e",  # chapa del collar
+            "G": "#bfe6f2",  # cristal de las gafas
+        },
     },
     cabeza=[
         ".......OOOOOOOOOO......",

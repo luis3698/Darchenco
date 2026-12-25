@@ -1,4 +1,4 @@
-"""Crea los dibujos del perrito: una tira PNG por raza y estado, y `animaciones.json`.
+"""Crea los dibujos del perrito: una tira PNG por raza, color y estado, y `animaciones.json`.
 
     python -m darchenco.dibujos.generar [--muestra RUTA.gif]
 
@@ -307,10 +307,10 @@ def saltar(perro):
 
 
 def caer(perro):
-    return [perro.en_el_aire(0.08, delanteras, traseras, ojos="grandes", boca="grande",
+    return [perro.en_el_aire(0.25, delanteras, traseras, ojos="grandes", boca="grande",
                              orejas=("arriba", "arriba"))
-            for delanteras, traseras in ((((6, 9), (10, 2)), ((-5, 4), (0, 10))),
-                                         (((9, 6), (8, 5)), ((-4, 8), (-4, 9))))]
+            for delanteras, traseras in ((((3, 9), (10, 5)), ((-6, -3), (-5, 7))),
+                                         (((6, 8), (10, 1)), ((-6, 2), (-2, 9))))]
 
 
 def escuchar(perro):
@@ -386,10 +386,10 @@ def a_imagen(dibujo, paleta):
     return imagen
 
 
-def dibujar(raza):
-    """Todas las tiras de una raza: {estado: [fotogramas]}."""
+def dibujar(raza, paleta):
+    """Todas las tiras de una raza en un color: {estado: [fotogramas]}."""
     perro = Perro(raza)
-    return {estado: [a_imagen(dibujo, raza.paleta) for dibujo in cuadros(perro)]
+    return {estado: [a_imagen(dibujo, paleta) for dibujo in cuadros(perro)]
             for estado, (cuadros, _, _) in ANIMACIONES.items()}
 
 
@@ -401,10 +401,10 @@ def en_fila(cuadros):
 
 
 def guardar(dibujos):
-    """Escribe las tiras de cada raza y los tiempos comunes a todas."""
-    for nombre, tiras in dibujos.items():
-        carpeta = CARPETA / nombre
-        carpeta.mkdir(exist_ok=True)
+    """Escribe las tiras de cada (raza, color) y los tiempos comunes a todas."""
+    for (raza, color), tiras in dibujos.items():
+        carpeta = CARPETA / raza / color
+        carpeta.mkdir(parents=True, exist_ok=True)
         for estado, cuadros in tiras.items():
             en_fila(cuadros).save(carpeta / f"{estado}.png")
     tiras = next(iter(dibujos.values()))
@@ -421,7 +421,7 @@ CELDA = LADO * ESCALA
 MARGEN = 12
 ROTULO = 26
 FONDO = "#8fa3b0"
-LETRA = ImageFont.load_default(18)
+LETRA = ImageFont.load_default(15)
 
 
 def ampliar(imagen):
@@ -430,8 +430,8 @@ def ampliar(imagen):
 
 def hoja(dibujos):
     """Lámina fija con todos los fotogramas de todos los estados."""
-    filas = [(f"{raza}: {estado}", ampliar(en_fila(cuadros)))
-             for raza, tiras in dibujos.items() for estado, cuadros in tiras.items()]
+    filas = [(f"{raza} {color}: {estado}", ampliar(en_fila(cuadros)))
+             for (raza, color), tiras in dibujos.items() for estado, cuadros in tiras.items()]
     alto = CELDA + ROTULO + MARGEN
     lamina = Image.new("RGB", (max(tira.width for _, tira in filas) + 2 * MARGEN,
                                alto * len(filas) + MARGEN), FONDO)
@@ -448,14 +448,14 @@ def animacion(dibujos, segundos=12, paso=30, columnas=5):
 
     Los que no se repiten vuelven a empezar tras un segundo quietos, solo para poder verlos.
     """
-    tiras = {(raza, estado): cuadros
-             for raza, estados in dibujos.items() for estado, cuadros in estados.items()}
+    tiras = {(perro, estado): cuadros
+             for perro, estados in dibujos.items() for estado, cuadros in estados.items()}
 
     def cual(clave, ms):
-        raza, estado = clave
+        perro, estado = clave
         cuadros, (_, duracion, repite) = tiras[clave], ANIMACIONES[estado]
         i = ms % (duracion * len(cuadros) + (0 if repite else 1000)) // duracion
-        return cuadros[i] if i < len(cuadros) else tiras[raza, Estado.QUIETO][0]
+        return cuadros[i] if i < len(cuadros) else tiras[perro, Estado.QUIETO][0]
 
     grandes = {id(c): ampliar(c) for cuadros in tiras.values() for c in cuadros}
     ancho, alto = CELDA + MARGEN, CELDA + ROTULO + MARGEN
@@ -464,8 +464,8 @@ def animacion(dibujos, segundos=12, paso=30, columnas=5):
     pincel = ImageDraw.Draw(vacia)
     sitios = {clave: (MARGEN + i % columnas * ancho, MARGEN + i // columnas * alto)
               for i, clave in enumerate(tiras)}
-    for (raza, estado), (x, y) in sitios.items():
-        pincel.text((x + CELDA // 2, y), f"{raza}: {estado}", "black", LETRA, anchor="mt")
+    for ((raza, color), estado), (x, y) in sitios.items():
+        pincel.text((x + CELDA // 2, y), f"{raza} {color}: {estado}", "black", LETRA, anchor="mt")
 
     imagenes, duraciones, anterior = [], [], None
     for ms in range(0, segundos * 1000, paso):
@@ -488,7 +488,8 @@ def main():
     opciones.add_argument("--muestra", type=Path, metavar="RUTA.gif",
                           help="crea además un GIF animado y, al lado, una lámina PNG")
     ruta = opciones.parse_args().muestra
-    dibujos = {nombre: dibujar(raza) for nombre, raza in RAZAS.items()}
+    dibujos = {(nombre, color): dibujar(raza, paleta)
+               for nombre, raza in RAZAS.items() for color, paleta in raza.colores.items()}
     guardar(dibujos)
     if ruta:
         hoja(dibujos).save(ruta.with_suffix(".png"))
