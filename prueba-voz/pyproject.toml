@@ -1,0 +1,24 @@
+[project]
+name = "prueba-voz"
+version = "0.0.0"
+description = "Prueba de voz de Darchenco (etapa 0, código desechable)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "faster-whisper==1.2.1",
+    "pysilero-vad==3.4.1",
+    "piper-tts==1.9.2",
+    "livekit==1.4.0",
+    "sounddevice==0.5.6",
+    "httpx==0.29.0",
+    "rapidfuzz==4.0.1",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
