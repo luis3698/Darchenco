@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from datetime import date
 
@@ -64,6 +65,30 @@ def test_archivo_ilegible_usa_fabrica(datos):
     assert cargar() == Ajustes()
 
 
+def test_json_demasiado_anidado_cuenta_como_danado(datos):
+    texto = "[" * 100_000
+    (datos / "ajustes.json").write_text(texto, "utf-8")
+    assert cargar() == Ajustes()
+    assert (datos / "ajustes.danado.json").read_text("utf-8") == texto
+
+
+def test_cada_archivo_danado_tiene_su_copia(datos):
+    for texto in ("{uno", "{dos", "{tres"):
+        (datos / "ajustes.json").write_text(texto, "utf-8")
+        cargar()
+    copias = ["ajustes.danado.json", "ajustes.danado-2.json", "ajustes.danado-3.json"]
+    assert [(datos / c).read_text("utf-8") for c in copias] == ["{uno", "{dos", "{tres"]
+
+
+def test_si_no_se_puede_copiar_queda_anotado(datos, caplog):
+    (datos / "ajustes.json").mkdir()
+    with caplog.at_level(logging.WARNING):
+        assert cargar() == Ajustes()
+    [aviso] = caplog.records
+    assert aviso.levelno == logging.WARNING
+    assert "ajustes.json" in aviso.getMessage()
+
+
 def test_acepta_archivo_con_marca_bom(datos):
     (datos / "ajustes.json").write_text('{"tamano": 2}', "utf-8-sig")
     assert cargar() == Ajustes(tamano=2)
@@ -111,6 +136,18 @@ def test_color_que_no_es_de_la_raza_pasa_al_primero(datos, otra_raza, color):
 def test_nombre_malo_se_descarta_sin_perder_los_demas(datos, otra_raza, nombre):
     escribir(datos, {"nombres": {"shiba": nombre, "otra": "x" * 20}})
     assert cargar().nombres == {"otra": "x" * 20}
+
+
+@pytest.mark.parametrize("nombre", ["Ca\nnela", "Ca\tnela", "Rex\x00", "Rex\x1b", "Re\u200bx"])
+def test_nombre_con_caracteres_no_imprimibles_se_descarta(datos, nombre):
+    escribir(datos, {"nombres": {"shiba": nombre}})
+    assert cargar().nombres == {}
+
+
+@pytest.mark.parametrize("nombre", ["Don Perro", "Ñandú 2"])
+def test_nombre_con_espacios_cifras_y_acentos_vale(datos, nombre):
+    escribir(datos, {"nombres": {"shiba": nombre}})
+    assert cargar().nombres == {"shiba": nombre}
 
 
 def test_guardar_crea_la_carpeta(datos, monkeypatch):

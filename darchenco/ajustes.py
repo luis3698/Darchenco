@@ -1,16 +1,20 @@
 """Ajustes del perrito: leerlos, validarlos y guardarlos."""
 
 import json
+import logging
 import os
 import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import date
+from itertools import count
 from pathlib import Path
 
 from darchenco.razas import RAZAS, raza_del_dia
 
 ARCHIVO = "ajustes.json"
 COPIA_DANADA = "ajustes.danado.json"
+
+registro = logging.getLogger(__name__)
 
 
 @dataclass
@@ -61,7 +65,12 @@ def _nombres_validos(nombres) -> dict[str, str]:
         for raza, nombre in nombres.items()
         if raza in RAZAS and isinstance(nombre, str)
     }
-    return {raza: nombre for raza, nombre in limpios.items() if 1 <= len(nombre) <= 20}
+    return {
+        raza: nombre
+        for raza, nombre in limpios.items()
+        # isprintable() deja fuera saltos de línea y caracteres de control.
+        if 1 <= len(nombre) <= 20 and nombre.isprintable()
+    }
 
 
 def _validar(datos: dict) -> Ajustes:
@@ -84,6 +93,20 @@ def carpeta_datos() -> Path:
     return Path(elegida) if elegida else Path(os.environ["APPDATA"]) / "Darchenco"
 
 
+def _copiar_danado(ruta: Path) -> None:
+    """Aparta una copia sin pisar las de otras veces."""
+    copia = ruta.with_name(COPIA_DANADA)
+    for numero in count(2):
+        if not copia.exists():
+            break
+        copia = ruta.with_name(f"ajustes.danado-{numero}.json")
+    try:
+        shutil.copyfile(ruta, copia)
+    except OSError:
+        # Sin copia, pero el perrito arranca igual.
+        registro.warning("No se pudo copiar %s en %s", ruta, copia, exc_info=True)
+
+
 def cargar() -> Ajustes:
     """Lee los ajustes. Si el archivo está dañado, guarda una copia y usa los de fábrica."""
     ruta = carpeta_datos() / ARCHIVO
@@ -92,13 +115,10 @@ def cargar() -> Ajustes:
         datos = json.loads(ruta.read_text("utf-8-sig"))
     except FileNotFoundError:
         return Ajustes()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # la última, por anidado sin fin
         datos = None
     if not isinstance(datos, dict):
-        try:
-            shutil.copyfile(ruta, ruta.with_name(COPIA_DANADA))
-        except OSError:
-            pass  # sin copia, pero el perrito arranca igual
+        _copiar_danado(ruta)
         return Ajustes()
     return _validar(datos)
 

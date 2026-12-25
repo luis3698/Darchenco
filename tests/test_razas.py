@@ -37,15 +37,71 @@ def test_el_mismo_dia_sale_el_mismo_perro(tres_razas):
     assert raza_del_dia(date(2026, 12, 25)) == raza_del_dia(date(2026, 12, 25))
 
 
-def test_no_repite_raza_dos_dias_seguidos_y_salen_todas(tres_razas):
-    salidas = [raza_del_dia(d)[0] for d in DIAS]
+@pytest.fixture
+def catalogo(monkeypatch):
+    """Cambia el catálogo por n razas ficticias, de uno a tres colores."""
+
+    def poner(n):
+        perros = [ficticia(f"r{i}", *("abc"[: 1 + i % 3])) for i in range(n)]
+        monkeypatch.setattr(razas, "RAZAS", {p.id: p for p in perros})
+        return razas.RAZAS
+
+    return poner
+
+
+def bloques(n, cuantos):
+    """Las razas de cada tanda de n días, para muchas tandas seguidas."""
+    primero = date(2026, 12, 1).toordinal() // n * n
+    return [
+        [raza_del_dia(date.fromordinal(primero + b * n + i))[0] for i in range(n)]
+        for b in range(cuantos)
+    ]
+
+
+@pytest.mark.parametrize("n", [2, 3, 12])
+def test_no_repite_raza_dos_dias_seguidos(catalogo, n):
+    catalogo(n)
+    salidas = [raza for bloque in bloques(n, 500) for raza in bloque]
     assert all(hoy != manana for hoy, manana in zip(salidas, salidas[1:]))
-    assert set(salidas) == set(tres_razas)
 
 
-def test_cada_raza_sale_con_todos_sus_colores(tres_razas):
-    salidas = {raza_del_dia(d) for d in DIAS}
-    assert salidas == {(r.id, c) for r in tres_razas.values() for c in r.colores}
+@pytest.mark.parametrize("n", [2, 3, 12])
+def test_cada_tanda_trae_todas_las_razas_una_vez(catalogo, n):
+    perros = catalogo(n)
+    assert all(sorted(bloque) == sorted(perros) for bloque in bloques(n, 100))
+
+
+@pytest.mark.parametrize("n", [3, 12])
+def test_el_orden_cambia_de_una_tanda_a_otra(catalogo, n):
+    catalogo(n)
+    ordenes = [tuple(bloque) for bloque in bloques(n, 100)]
+    assert len(set(ordenes)) > 3
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 12])
+def test_todos_los_colores_salen_en_pocas_tandas(catalogo, n):
+    perros = catalogo(n)
+    todos = {(r.id, c) for r in perros.values() for c in r.colores}
+    # Con tres colores como mucho, bastan cuatro tandas desde cualquier día.
+    for inicio in range(0, 200, 7):
+        dias = (date.fromordinal(DIAS[0].toordinal() + inicio + i) for i in range(4 * n))
+        assert {raza_del_dia(d) for d in dias} == todos
+
+
+# Valores fijos: si el sorteo cambiara de un arranque a otro, saltaría aquí.
+@pytest.mark.parametrize("n, dia, perro", [
+    (3, date(2026, 12, 25), ("r2", "b")),
+    (3, date(2026, 12, 26), ("r0", "a")),
+    (3, date(2027, 1, 1), ("r2", "a")),
+    (3, date(2030, 6, 15), ("r2", "b")),
+    (12, date(2026, 12, 25), ("r11", "c")),
+    (12, date(2026, 12, 26), ("r5", "c")),
+    (12, date(2027, 1, 1), ("r9", "a")),
+    (12, date(2030, 6, 15), ("r9", "a")),
+])
+def test_cada_fecha_tiene_su_perro(catalogo, n, dia, perro):
+    catalogo(n)
+    assert raza_del_dia(dia) == perro
 
 
 def test_con_una_sola_raza_sale_esa():

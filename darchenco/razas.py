@@ -1,5 +1,6 @@
 """Catálogo de perros: nombre, colores y carácter de cada raza."""
 
+import random
 from dataclasses import dataclass
 from datetime import date
 
@@ -23,14 +24,30 @@ RAZAS: dict[str, Raza] = {
 }
 
 
+def _orden_de_tanda(tanda: int, ids: list[str]) -> list[str]:
+    """Las razas barajadas. El mismo número de tanda da siempre el mismo orden."""
+    orden = list(ids)
+    random.Random(tanda).shuffle(orden)
+    return orden
+
+
 def raza_del_dia(dia: date) -> tuple[str, str]:
     """Raza y color que tocan ese día.
 
-    Las razas se turnan en el orden del catálogo y cada una cambia de color en
-    cada vuelta. Depende solo de la fecha, así que no hace falta guardar nada.
+    Los días se reparten en tandas de tantos días como razas hay. En cada tanda
+    salen todas, barajadas, y cada raza cambia de color de una tanda a otra.
+    Depende solo de la fecha y del catálogo, así que no hace falta guardar nada.
     """
-    razas = list(RAZAS.values())
-    vuelta, turno = divmod(dia.toordinal(), len(razas))
-    raza = razas[turno]
+    ids = list(RAZAS)
+    tanda, turno = divmod(dia.toordinal(), len(ids))
+    # Con una o dos razas no hay nada que barajar: se alternan.
+    if len(ids) > 2:
+        orden = _orden_de_tanda(tanda, ids)
+        # Que la tanda no empiece con la raza con la que acabó la anterior. Se
+        # cambian las dos primeras, así la última queda como salió al barajar.
+        if orden[0] == _orden_de_tanda(tanda - 1, ids)[-1]:
+            orden[0], orden[1] = orden[1], orden[0]
+        ids = orden
+    raza = RAZAS[ids[turno]]
     colores = list(raza.colores)
-    return raza.id, colores[vuelta % len(colores)]
+    return raza.id, colores[tanda % len(colores)]
