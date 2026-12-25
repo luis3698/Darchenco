@@ -92,13 +92,20 @@ def test_lo_guardado_es_lo_que_sale_del_generador(tmp_path):
         return {r.relative_to(carpeta) for tipo in ("*.png", "*.json") for r in carpeta.rglob(tipo)}
 
     assert archivos(D) == archivos(tmp_path)
-    assert (D / "animaciones.json").read_text("utf-8") == (
-        tmp_path / "animaciones.json").read_text("utf-8")
     for ruta in archivos(tmp_path):
-        if ruta.suffix == ".png":
+        if ruta.suffix == ".json":
+            assert (D / ruta).read_text("utf-8") == (tmp_path / ruta).read_text("utf-8"), ruta
+        else:
             guardado, nuevo = Image.open(D / ruta), Image.open(tmp_path / ruta)
             assert guardado.size == nuevo.size, ruta
             assert guardado.tobytes() == nuevo.tobytes(), ruta
+
+
+@pytest.mark.parametrize("raza", list(PIEZAS))
+def test_medidas_de_cada_raza(raza):
+    medidas = json.loads((D / raza / "medidas.json").read_text("utf-8"))
+    assert medidas == {"alcance": PIEZAS[raza].alcance}
+    assert isinstance(medidas["alcance"], float)
 
 
 def test_muestra_sin_extension_y_en_carpeta_nueva(tmp_path):

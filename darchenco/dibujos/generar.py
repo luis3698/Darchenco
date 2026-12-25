@@ -1,4 +1,5 @@
-"""Crea los dibujos del perrito: una tira PNG por raza, color y estado, y `animaciones.json`.
+"""Crea los dibujos del perrito: una tira PNG por raza, color y estado, `animaciones.json` y, por
+raza, `medidas.json`.
 
     python -m darchenco.dibujos.generar [--muestra RUTA]
 
@@ -441,18 +442,23 @@ def en_fila(cuadros):
     return tira
 
 
+def guardar_json(ruta, datos):
+    ruta.write_text(json.dumps(datos, indent=2) + "\n", "utf-8", newline="\n")
+
+
 def guardar(dibujos, carpeta=CARPETA):
-    """Escribe las tiras de cada (raza, color) y los tiempos comunes a todas."""
+    """Escribe las tiras de cada (raza, color), el alcance del paso de cada raza, que la ventana usa
+    para que no le resbalen los pies, y los tiempos comunes a todas."""
     for (raza, color), tiras in dibujos.items():
         destino = carpeta / raza / color
         destino.mkdir(parents=True, exist_ok=True)
         for estado, cuadros in tiras.items():
             en_fila(cuadros).save(destino / f"{estado}.png")
+        guardar_json(carpeta / raza / "medidas.json", {"alcance": PIEZAS[raza].alcance})
     tiras = next(iter(dibujos.values()))
     datos = {estado: {"fotogramas": len(tiras[estado]), "ms": ms, "repite": repite}
              for estado, (_, ms, repite) in ANIMACIONES.items()}
-    (carpeta / "animaciones.json").write_text(json.dumps(datos, indent=2) + "\n", "utf-8",
-                                              newline="\n")
+    guardar_json(carpeta / "animaciones.json", datos)
 
 
 def dibujar_todo():
