@@ -16,7 +16,7 @@
   },
   "caminar": {
     "fotogramas": 8,
-    "ms": 90,
+    "ms": 100,
     "repite": true
   },
   "saltar": {

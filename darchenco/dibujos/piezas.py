@@ -1,192 +1,216 @@
 """Piezas con las que se dibuja cada raza: formas, medidas, sitio de cada parte y colores.
 
-`generar.py` pone lo común: el orden del paso, los gestos, los rasgos (ojos, nariz, boca, gafas)
-y los tiempos. Para añadir una raza se crean sus `Piezas`, con todas las posturas, y se apuntan
-en `PIEZAS`. Un color nuevo es otra paleta en `colores`.
+`generar.py` pone lo común: las posturas, el orden del paso, los gestos y los tiempos. Para
+añadir una raza se crean sus `Piezas` y se apuntan en `PIEZAS`. Un color nuevo es otra paleta en
+`colores`. Las formas (elipses, cápsulas y polígonos) se explican en `trazo.py`.
 """
 
+import math
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class Bulto:
-    """Forma hecha con elipses (x0, y0, x1, y1, letra)."""
-    relleno: tuple
-    manchas: tuple = ()  # se pintan en orden y nunca se salen del relleno
+class Cuerpo:
+    """Volumen con sus manchas (pelo, forma) y los puntos donde asoma un mechón."""
+    formas: tuple
+    manchas: tuple = ()
+    mechones: tuple = ()
 
 
 @dataclass(frozen=True)
 class Postura:
-    """Dónde va cada parte en el cuadro de 48x48. Los puntos son esquinas superiores izquierdas."""
-    tronco: Bulto
-    cabeza: tuple
-    patas: dict          # nacimiento de cada pata; las que pisan llegan solas hasta el suelo
-    cola: tuple = None   # sitio de la cola dibujada...
-    rabo: Bulto = None   # ...o cola propia de la postura
+    """Dónde va cada parte en el cuadro de 48x48."""
+    tronco: Cuerpo
+    cabeza: tuple        # esquina superior izquierda de la cabeza
+    patas: dict          # cuál -> (x de la cadera, y de la cadera, x del pie cuando pisa)
+    cola: tuple = None   # nacimiento de la cola de la raza...
+    rabo: Cuerpo = None  # ...o cola propia de la postura
 
 
 @dataclass(frozen=True)
-class Cara:
-    """Sitio de los rasgos dentro de la cabeza: el centro de su fila de arriba."""
-    ojos: tuple    # izquierdo y derecho; las gafas los siguen
-    cejas: tuple   # vacío si la raza no las tiene
+class Pata:
+    radios: tuple      # cadera, rodilla, tobillo y pie
+    huesos: tuple      # de la cadera a la rodilla y de ahí al tobillo
+    tobillo: tuple     # dónde queda respecto al pie cuando pisa
+    codo: int          # hacia dónde se dobla: -1, la rodilla, hacia delante; 1, hacia atrás
+    calcetin: float    # hasta dónde llega el pelo claro desde el pie; 0 si no tiene
+
+
+@dataclass(frozen=True)
+class Cabeza:
+    """Cabeza que mira a la derecha y un poco de frente. Los rasgos se dan por el centro de su
+    fila de arriba, primero el del lado cercano."""
+    ancho: int
+    alto: int
+    cuerpo: Cuerpo          # cráneo, mofletes y hocico
+    orejas: dict            # normal, arriba y baja -> (cercana, lejana): tuplas (letra, polígono)
+    orejas_delante: bool    # caídas por delante de la cara, o de punta y por detrás
+    ojos: tuple
+    cejas: tuple            # vacío si la raza no las tiene
     nariz: tuple
     boca: tuple
-    orejas: tuple  # centro de la última fila de cada oreja
-    eje: tuple     # centro sobre el que se ladea y se refleja la cabeza
-    collar: tuple  # (x, y, ancho, alto)
+    rubor: tuple            # vacío si no se le nota
+    eje: tuple              # centro sobre el que se ladea y se refleja
+    collar: tuple           # centro de la elipse que asoma bajo la cabeza, y sus radios
+
+    def __post_init__(self):
+        for x, y in (*self.ojos, *self.cejas, self.nariz, self.boca, *self.rubor, self.eje):
+            if not (0 <= x < self.ancho and 0 <= y < self.alto):
+                raise ValueError(f"la cabeza mide {self.ancho}x{self.alto} "
+                                 f"y la cara usa el punto ({x}, {y})")
 
 
 @dataclass(frozen=True)
 class Piezas:
-    colores: dict     # nombre -> paleta {letra: color}, de 16 como máximo. Las piezas comunes
-                      # usan K N W P M C G R Y y O (el pelo): toda paleta debe tenerlas
-    cabeza: list      # con la cara mirando un poco a la derecha
-    cara: Cara
-    orejas: dict      # izquierdas: normal, arriba y baja; la última fila se mete en la cabeza
-    cola: list        # la última fila es la que toca el lomo
-    ceja: list
-    posturas: dict    # de_pie, aire, tumbado, en_vilo y sentado
-    pelo_patas: dict  # letras de pierna y pie: delantera, trasera y lejana
-    grosor_pata: int
-    alcance: float    # lo que se estiran las patas al andar o en el aire; 1 es lo del shiba
+    colores: dict      # nombre -> paleta {letra: color}, de 16 como máximo. Las partes comunes
+                       # usan k K (bordes), d (brillos), p (lengua), t T Y (collar) y G (gafas)
+    pelajes: dict      # clase de pelo -> letras de sus cinco tonos, de sombra a luz. Siempre hay
+                       # "base" y, si alguna pata tiene calcetín, "claro"
+    pelajes_lejanos: dict  # lo mismo para las patas del otro lado, más apagadas
+    cabeza: Cabeza
+    cola: Cuerpo       # con su nacimiento en (0, 0)
+    delantera: Pata
+    trasera: Pata
+    alcance: float     # lo que se estiran las patas al andar o en el aire; 1 es lo del shiba
+    posturas: dict     # de_pie, aire, panza_arriba, ovillo, en_vilo y sentado
 
-    def __post_init__(self):
-        anchos = {len(fila) for fila in self.cabeza}
-        if len(anchos) != 1:
-            raise ValueError("las filas de la cabeza deben medir lo mismo y miden "
-                             f"{sorted(anchos)}")
-        ancho, alto = anchos.pop(), len(self.cabeza)
-        cara = self.cara
-        for x, y in (*cara.ojos, *cara.cejas, cara.nariz, cara.boca, *cara.orejas, cara.eje):
-            if not (0 <= x < ancho and 0 <= y < alto):
-                raise ValueError(f"la cabeza mide {ancho}x{alto} y la cara usa el punto ({x}, {y})")
+
+def rosca(cx, cy, radio, grosor, desde, vueltas):
+    """Cola enroscada: cápsulas en espiral que se afinan en las puntas. Ángulos en grados."""
+    puntos = []
+    for i in range(13):
+        t = i / 12
+        angulo, r = math.radians(desde + vueltas * t), radio * (1 - 0.45 * t)
+        puntos.append((cx + r * math.cos(angulo), cy + r * math.sin(angulo),
+                       grosor * (0.55 + 0.45 * math.sin(math.pi * min(1, t * 1.1 + 0.12)))))
+    return cadena(*puntos)
+
+
+def cadena(*puntos):
+    """Cápsulas seguidas que pasan por esos puntos (x, y, radio)."""
+    return tuple((*a, *b) for a, b in zip(puntos, puntos[1:]))
 
 
 SHIBA = Piezas(
     colores={
         "naranja": {
-            "K": "#4a2a2e",  # borde
-            "O": "#ee9440",  # naranja
-            "o": "#cf7030",  # naranja en sombra
-            "L": "#f9b765",  # naranja con luz
-            "C": "#fff3dc",  # crema
-            "c": "#ecd2ab",  # crema en sombra
-            "N": "#251a24",  # ojos y nariz
-            "W": "#ffffff",  # brillos
-            "P": "#f08f8c",  # orejas por dentro y lengua
-            "M": "#8c3440",  # interior de la boca
-            "R": "#2f9c95",  # collar
-            "Y": "#ffd45e",  # chapa del collar
-            "G": "#bfe6f2",  # cristal de las gafas
+            "k": "#2b1226",  # borde, ojos y nariz
+            "K": "#6a2430",  # borde interior
+            "1": "#9c3b2c",  # naranja, de sombra a luz
+            "2": "#cc5a26",
+            "3": "#ee8428",
+            "4": "#fbb040",
+            "5": "#ffe07a",
+            "a": "#a8705e",  # crema, de sombra a luz
+            "b": "#e0b088",
+            "c": "#fbe2b8",
+            "d": "#fffbea",
+            "p": "#ee6a78",  # lengua, orejas por dentro y rubor
+            "t": "#136a78",  # collar en sombra
+            "T": "#2cc4b4",  # collar
+            "Y": "#ffd23e",  # chapa
+            "G": "#a8e4f0",  # cristal de las gafas
         },
     },
-    cabeza=[
-        ".......OOOOOOOOOO......",
-        ".....OOLLLLLLLOOOOO....",
-        "...OOOLLLLLLLLLOOOOOO..",
-        "..OOOOOLLLLLLOOOOOOOO..",
-        ".OOOOOOOOOOOOOOOOOOOOO.",
-        ".OOOOOOOOOOOOOOOOOOOOO.",
-        "oOOOOOOOOOOOOOOOOOOOOOO",
-        "oOOOOOOOOOOOOOOOOOOOOOO",
-        "oOOOOOOOOOOOOOOOOOOOOOO",
-        "oOOOOOOOOOOOOOOOOOOOOOO",
-        "oOCCCOOOOOOCCCCOOOOOCCO",
-        "oCCCCCOOOOCCCCCCOOOCCCC",
-        ".CCCCCCCCCCCCCCCCCCCCC.",
-        ".cCCCCCCCCCCCCCCCCCCCC.",
-        "..cCCCCCCCCCCCCCCCCCC..",
-        "...ccCCCCCCCCCCCCCCc...",
-        ".....cccCCCCCCCccc.....",
-    ],
-    cara=Cara(ojos=((9, 7), (17, 7)), cejas=((9, 4), (17, 4)), nariz=(13, 10), boca=(13, 13),
-              orejas=((4, 1), (18, 1)), eje=(11, 9), collar=(3, 12, 14, 8)),
-    orejas={
-        "normal": [
-            "..O....",
-            "..OO...",
-            ".OPOO..",
-            ".OPPOO.",
-            ".OPPPOO",
-            "OOPPPOO",
-            "OOPPOOO",
-            "OOOOOOO",
-        ],
-        "arriba": [
-            "..O....",
-            "..OO...",
-            "..OO...",
-            ".OPOO..",
-            ".OPPO..",
-            ".OPPOO.",
-            ".OPPPOO",
-            "OOPPPOO",
-            "OOPPPOO",
-            "OOPPOOO",
-            "OOOOOOO",
-        ],
-        "baja": [
-            "OO.....",
-            "OPOO...",
-            "OPPPOO.",
-            ".OPPPOO",
-            ".OOPOOO",
-            "..OOOOO",
-        ],
-    },
-    cola=[
-        "....OOOOO....",
-        "..OOLLLLOOO..",
-        ".OLLLOOOOOOO.",
-        ".OLOOOCCCCOOO",
-        "OOOOOCCCCCCOO",
-        "OOOOCCCKKCCOO",
-        "OOOOCCKCCCCO.",
-        "OOOOCCCKKKK..",
-        "oOOOOCCC.....",
-        ".oOOOOO......",
-        "..oOOOO......",
-    ],
-    ceja=["CC", "CC"],
+    pelajes={"base": "12345", "claro": "bcccd"},
+    pelajes_lejanos={"base": "11122", "claro": "aabbc"},
+    cabeza=Cabeza(
+        ancho=26, alto=24,
+        cuerpo=Cuerpo(
+            formas=((12, 12.5, 10.8, 8.4), (11, 16.2, 11, 6.6), (18.7, 17.8, 5.6, 4.6)),
+            manchas=(("claro", ((-2, 16), (4, 15), (8, 17), (11, 17), (14, 15.5), (16, 14.5),
+                                (17, 13), (26, 13), (26, 26), (-2, 26))),)),
+        orejas={
+            "normal": (
+                (("4", ((1, 11), (2.5, 2), (4.5, 0.5), (6, 1), (11.5, 7), (9, 11))),
+                 ("3", ((4, 11), (5, 1), (6, 1), (11.5, 7), (9, 11))),
+                 ("K", ((4, 11), (4.5, 3), (9.5, 8), (9, 11))),
+                 ("p", ((4.8, 11), (5.2, 4), (8, 7), (8, 11)))),
+                (("2", ((14, 8), (18, 1.5), (20, 1), (21.5, 2), (23, 11), (18, 11))),
+                 ("K", ((17, 8), (19.5, 3.5), (21, 10))),)),
+            "arriba": (
+                (("4", ((1, 11), (3, 0), (4.5, -1.5), (6, -1), (11.5, 7), (9, 11))),
+                 ("3", ((4, 11), (5, -1), (6, -1), (11.5, 7), (9, 11))),
+                 ("K", ((4, 11), (5, 1.5), (9.5, 8), (9, 11))),
+                 ("p", ((4.8, 11), (5.5, 2.5), (8, 7), (8, 11)))),
+                (("2", ((14, 8), (18, -0.5), (20, -1), (21.5, 0), (23, 11), (18, 11))),
+                 ("K", ((17, 8), (19.5, 1.5), (21, 10))),)),
+            "baja": (
+                (("4", ((3, 12), (-1.5, 5), (-0.5, 3.5), (2, 3), (11, 6.5), (8, 11))),
+                 ("3", ((4, 12), (1, 6), (3, 3.5), (11, 6.5), (8, 11))),
+                 ("K", ((4, 11), (2, 6), (8, 8)))),
+                (("2", ((12, 7), (13, 2.5), (14.5, 2), (19, 4), (22, 9))),)),
+        },
+        orejas_delante=False,
+        ojos=((10, 10), (17, 10)), cejas=((11, 7), (17, 7)), nariz=(22, 15), boca=(20, 18),
+        rubor=((6, 17),), eje=(11, 14), collar=(12, 21, 9, 5.6)),
+    cola=Cuerpo(formas=rosca(-1, -6, 4.2, 4.4, 75, 300),
+                manchas=(("claro", (0, -5.5, 3.3, 3.3)),)),
+    delantera=Pata(radios=(3.6, 2.6, 2.0, 2.0), huesos=(5.4, 5.2), tobillo=(-0.4, -2), codo=1,
+                   calcetin=4),
+    trasera=Pata(radios=(5.4, 3.2, 1.9, 1.9), huesos=(5.2, 4.6), tobillo=(-2.2, -4.2), codo=-1,
+                 calcetin=4),
+    alcance=1.0,
     posturas={
         "de_pie": Postura(
-            tronco=Bulto(
-                relleno=((6, 26, 24, 40, "O"), (12, 27, 34, 40, "O"), (6, 30, 16, 42, "O")),
-                manchas=((12, 37, 30, 44, "C"), (26, 26, 38, 41, "C"), (10, 27, 22, 30, "L"),
-                         (8, 30, 18, 43, "o"), (6, 31, 17, 43, "O"))),
-            cabeza=(21, 14), cola=(4, 17),
-            patas={"trasera": (8, 38), "delantera": (25, 37),
-                   "trasera_lejana": (15, 36), "delantera_lejana": (31, 36)}),
+            tronco=Cuerpo(
+                formas=((12, 30.5, 6.4, 27, 30, 6.8), (28, 28, 7, 30, 31.5, 7), (20, 29.7, 9, 6.6)),
+                manchas=(("claro", ((27, 27), (29, 29), (28, 31), (30, 33), (29, 35), (31, 40),
+                                    (40, 40), (40, 24), (30, 24))),
+                         ("claro", ((14, 35), (17, 33.5), (19, 34.5), (22, 33.5), (25, 34.5),
+                                    (30, 33), (30, 40), (14, 40)))),
+                mechones=((21, 31), (15, 26))),
+            cabeza=(20, 3), cola=(11, 26),
+            patas={"trasera": (11.5, 32, 9.5), "delantera": (27.5, 32, 26.5),
+                   "trasera_lejana": (14.5, 33, 17), "delantera_lejana": (31, 33, 33.5)}),
         "aire": Postura(
-            tronco=Bulto(
-                relleno=((5, 23, 36, 35, "O"), (5, 25, 18, 36, "O")),
-                manchas=((15, 32, 30, 38, "C"), (27, 24, 40, 37, "C"), (10, 24, 22, 26, "L"))),
-            cabeza=(22, 11), cola=(2, 14),
-            patas={"trasera": (7, 30), "delantera": (28, 31),
-                   "trasera_lejana": (13, 32), "delantera_lejana": (31, 29)}),
-        "tumbado": Postura(
-            tronco=Bulto(relleno=((3, 24, 33, 52, "O"),), manchas=((9, 26, 22, 29, "L"),)),
-            cabeza=(23, 30), patas={},
-            rabo=Bulto(relleno=((1, 38, 30, 48, "O"),), manchas=((14, 40, 32, 49, "C"),))),
+            tronco=Cuerpo(
+                formas=((13, 28, 6, 28, 27, 6.6), (28, 27, 7, 30, 28.5, 6.6)),
+                manchas=(("claro", ((13, 33), (18, 31.5), (24, 31), (27, 26), (40, 24), (40, 40),
+                                    (13, 40))),),
+                mechones=((17, 25), (21, 28))),
+            cabeza=(21, 5), cola=(13, 24),
+            patas={"trasera": (13, 30, 0), "delantera": (28, 30, 0),
+                   "trasera_lejana": (16, 31, 0), "delantera_lejana": (31, 30, 0)}),
+        "panza_arriba": Postura(
+            tronco=Cuerpo(
+                formas=((11, 34, 6.6, 26, 35, 7), (19, 34, 8, 7)),
+                manchas=(("claro", ((3, 24), (36, 24), (36, 35), (27, 35), (22, 33.5), (17, 34.5),
+                                    (12, 32.5), (6, 33))),),
+                mechones=((13, 36), (20, 37))),
+            cabeza=(22, 15), cola=(7, 37),
+            patas={"trasera": (9, 33, 0), "delantera": (21, 33, 0),
+                   "trasera_lejana": (13, 31, 0), "delantera_lejana": (23, 31, 0)}),
+        "ovillo": Postura(
+            tronco=Cuerpo(formas=((24, 37, 19.5, 10), (14, 38, 11, 9)),
+                          mechones=((14, 31), (20, 30), (10, 35), (17, 34))),
+            cabeza=(18, 23), patas={"trasera": (11, 40, 0)},
+            rabo=Cuerpo(formas=cadena((5, 40, 4), (8, 43, 3.7), (14, 43.4, 3.7), (19, 42.8, 4),
+                                      (24, 43, 3.7), (29, 44, 2.4)),
+                        manchas=(("claro", ((20, 36), (22, 40), (20, 42), (22, 44), (20, 48),
+                                            (36, 48), (36, 36))),),
+                        mechones=((11, 43), (16, 44)))),
         "en_vilo": Postura(
-            tronco=Bulto(relleno=((15, 20, 30, 41, "O"),), manchas=((18, 20, 27, 39, "C"),)),
-            cabeza=(12, 8),
-            patas={"trasera": (16, 36), "delantera": (16, 26),
-                   "trasera_lejana": (26, 36), "delantera_lejana": (27, 26)},
-            rabo=Bulto(relleno=((9, 32, 15, 40, "O"), (13, 34, 20, 39, "O")),
-                       manchas=((7, 29, 13, 35, "C"),))),
+            tronco=Cuerpo(
+                formas=((19, 22, 7, 17, 32, 6.6), (18.5, 9, 4.6, 18, 19, 7.4)),
+                manchas=(("claro", ((22, 18), (24, 25), (22, 28), (23, 31), (20, 35), (22, 42),
+                                    (34, 42), (34, 18))),),
+                mechones=((12, 29),)),
+            cabeza=(20, 4),
+            patas={"trasera": (17, 33, 0), "delantera": (23, 27, 0),
+                   "trasera_lejana": (20, 32, 0), "delantera_lejana": (26, 27, 0)},
+            rabo=Cuerpo(formas=cadena((13, 33, 2.6), (10, 36, 3.4), (9, 40, 3.2), (12, 42, 2.2)),
+                        manchas=(("claro", ((10, 38), (17, 38), (17, 47), (10, 47))),))),
         "sentado": Postura(
-            tronco=Bulto(
-                relleno=((9, 30, 28, 46, "O"), (16, 22, 34, 46, "O")),
-                manchas=((25, 24, 38, 50, "C"), (13, 28, 20, 34, "L"),
-                         (10, 32, 23, 48, "o"), (8, 33, 22, 48, "O"))),
-            cabeza=(20, 11), cola=(2, 26),
-            patas={"trasera": (16, 44), "delantera": (27, 36), "delantera_lejana": (31, 36)}),
+            tronco=Cuerpo(
+                formas=((16, 39, 8.2, 7.8), (17.5, 36, 7, 27, 28, 6.8), (27, 28, 6.8, 29, 33, 6)),
+                manchas=(("claro", ((27, 25), (28, 28), (27, 31), (28, 34), (26, 37), (27, 41),
+                                    (38, 41), (38, 24))),),
+                mechones=((17, 29), (13, 33), (21, 32))),
+            cabeza=(20, 3), cola=(12, 39),
+            patas={"trasera": (15, 39, 20), "delantera": (27, 32, 28),
+                   "delantera_lejana": (30, 33, 32)}),
     },
-    pelo_patas={"delantera": "CC", "trasera": "OC", "lejana": "oc"},
-    grosor_pata=4,
-    alcance=1.0,
 )
 
 PIEZAS = {"shiba": SHIBA}

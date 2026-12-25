@@ -2,27 +2,58 @@ import json
 from dataclasses import replace
 from pathlib import Path
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops
+from darchenco.dibujos import generar, muestra
 from darchenco.dibujos.generar import dibujar, en_fila
-from darchenco.dibujos.piezas import PIEZAS, SHIBA, Bulto
+from darchenco.dibujos.piezas import PIEZAS, SHIBA, Cuerpo, cadena
 from darchenco.estados import Estado
 
 D = Path("darchenco/dibujos")
 PERROS = [(nombre, color) for nombre, piezas in PIEZAS.items() for color in piezas.colores]
 EN_EL_SUELO = [e for e in Estado if e not in (Estado.SALTAR, Estado.CAER, Estado.COLGADO)]
+SIN_MOVER_LAS_PATAS = [Estado.QUIETO, Estado.PARPADEO, Estado.MIRAR, Estado.ESCUCHAR,
+                       Estado.PENSAR, Estado.HABLAR, Estado.CONFUNDIDO, Estado.GAFITAS]
+MINIMOS = {Estado.CAMINAR: 8, Estado.QUIETO: 4, Estado.DORMIR: 4, Estado.FELIZ: 4,
+           Estado.HABLAR: 4, Estado.COLGADO: 4, Estado.PARPADEO: 3}
+
+
+def leer_tiempos():
+    return json.loads((D / "animaciones.json").read_text("utf-8"))
+
+
+def cuadros_de(tira):
+    return [tira.crop((x, 0, x + 48, 48)) for x in range(0, tira.width, 48)]
 
 
 def comprobar_tira(tira, estado):
-    datos = json.loads((D / "animaciones.json").read_text("utf-8"))[estado.value]
     assert tira.mode == "RGBA"
-    assert tira.size == (48 * datos["fotogramas"], 48)
+    assert tira.size == (48 * leer_tiempos()[estado.value]["fotogramas"], 48)
     assert {valor for _, valor in tira.getchannel("A").getcolors()} == {0, 255}
-    assert len(tira.getcolors(maxcolors=99999)) <= 17
 
 
 def comprobar_patas(tira):
-    for i in range(tira.width // 48):
-        assert tira.crop((i * 48, 0, i * 48 + 48, 48)).getchannel("A").getbbox()[3] == 48
+    for cuadro in cuadros_de(tira):
+        assert cuadro.getchannel("A").getbbox()[3] == 48
+
+
+def comprobar_colores(tiras):
+    """El límite es de todos los dibujos juntos, no de cada uno."""
+    colores = {color for tira in tiras for _, color in tira.getcolors(maxcolors=99999)}
+    assert len({color for color in colores if color[3]}) <= 16
+
+
+def comprobar_partes_quietas(tiras):
+    """De las rodillas para abajo no cambia nada mientras está de pie sin andar."""
+    def patas(cuadro):
+        return cuadro.crop((0, 38, 48, 48)).tobytes()
+
+    referencia = patas(cuadros_de(tiras[Estado.QUIETO])[0])
+    for estado in SIN_MOVER_LAS_PATAS:
+        assert all(patas(c) == referencia for c in cuadros_de(tiras[estado])), estado
+
+
+def tiras_guardadas(raza, color):
+    return {e: Image.open(D / raza / color / f"{e.value}.png") for e in Estado}
 
 
 @pytest.mark.parametrize("raza, color", PERROS)
@@ -37,28 +68,72 @@ def test_patas_en_el_suelo(raza, color, estado):
     comprobar_patas(Image.open(D / raza / color / f"{estado.value}.png"))
 
 
+@pytest.mark.parametrize("raza, color", PERROS)
+def test_dieciseis_colores_en_total(raza, color):
+    comprobar_colores(tiras_guardadas(raza, color).values())
+
+
+@pytest.mark.parametrize("raza, color", PERROS)
+def test_lo_que_no_se_mueve_esta_quieto(raza, color):
+    comprobar_partes_quietas(tiras_guardadas(raza, color))
+
+
+@pytest.mark.parametrize("estado", list(Estado))
+def test_fotogramas_minimos(estado):
+    datos = leer_tiempos()[estado.value]
+    assert datos["fotogramas"] >= MINIMOS.get(estado, 2)
+    assert datos["ms"] > 0 and isinstance(datos["repite"], bool)
+
+
+def test_lo_guardado_es_lo_que_sale_del_generador(tmp_path):
+    generar.guardar(generar.dibujar_todo(), tmp_path)
+
+    def archivos(carpeta):
+        return {r.relative_to(carpeta) for tipo in ("*.png", "*.json") for r in carpeta.rglob(tipo)}
+
+    assert archivos(D) == archivos(tmp_path)
+    assert (D / "animaciones.json").read_text("utf-8") == (
+        tmp_path / "animaciones.json").read_text("utf-8")
+    for ruta in archivos(tmp_path):
+        if ruta.suffix == ".png":
+            guardado, nuevo = Image.open(D / ruta), Image.open(tmp_path / ruta)
+            assert guardado.size == nuevo.size, ruta
+            assert guardado.tobytes() == nuevo.tobytes(), ruta
+
+
+def test_muestra_sin_extension_y_en_carpeta_nueva(tmp_path):
+    cuadros = [Image.new("RGBA", (48, 48), color) for color in ("red", "blue")]
+    dibujos = {("shiba", "naranja"): {Estado.QUIETO: cuadros, Estado.SALTAR: cuadros}}
+    tiempos = {Estado.QUIETO: (300, True), Estado.SALTAR: (200, False)}
+    muestra.guardar_muestra(tmp_path / "nueva" / "prueba", dibujos, tiempos)
+    assert Image.open(tmp_path / "nueva" / "prueba.gif").n_frames > 1
+    assert Image.open(tmp_path / "nueva" / "prueba.png").size > (48, 48)
+
+
 # --- Una raza inventada, solo para probar que las medidas son de cada una ----
 
-NARIZ = (14, 9)
-
-
 def paticorto():
-    """Patas 4 px más cortas y 1 más gruesas, cabeza más ancha y morro en otro sitio."""
-    def bajar(punto):
-        return punto[0], punto[1] + 4
+    """Patas más cortas, cuerpo más largo, hocico en otro sitio y orejas caídas."""
+    def acortar(pata):
+        return replace(pata, huesos=tuple(h * 0.6 for h in pata.huesos),
+                       tobillo=(pata.tobillo[0], pata.tobillo[1] * 0.6))
 
-    def bajar_bulto(bulto):
-        return Bulto(*(tuple((x0, y0 + 4, x1, y1 + 4, letra) for x0, y0, x1, y1, letra in grupo)
-                       for grupo in (bulto.relleno, bulto.manchas)))
-
-    de_pie = SHIBA.posturas["de_pie"]
-    de_pie = replace(de_pie, tronco=bajar_bulto(de_pie.tronco), cabeza=bajar(de_pie.cabeza),
-                     cola=bajar(de_pie.cola),
-                     patas={cual: bajar(punto) for cual, punto in de_pie.patas.items()})
-    return replace(SHIBA, cabeza=[fila[:12] + fila[11] + fila[12:] for fila in SHIBA.cabeza],
-                   cara=replace(SHIBA.cara, ojos=((8, 6), (18, 6)), cejas=(), nariz=NARIZ,
-                                boca=(14, 12), orejas=((4, 1), (19, 1))),
-                   posturas=SHIBA.posturas | {"de_pie": de_pie}, grosor_pata=5, alcance=0.5)
+    de_pie = replace(
+        SHIBA.posturas["de_pie"],
+        tronco=Cuerpo(formas=((8, 35, 6, 31, 34, 6.5),),
+                      manchas=(("claro", (20, 41, 14, 4)),)),
+        cabeza=(20, 7), cola=(5, 31),
+        patas={"trasera": (8, 37, 7), "delantera": (29, 37, 28),
+               "trasera_lejana": (11, 37, 13), "delantera_lejana": (32, 37, 34)})
+    caida = ((("3", ((0, 7), (5, 5), (6, 15), (3, 19), (-1, 16))),),
+             (("2", ((18, 6), (22, 8), (23, 14), (20, 12))),))
+    cabeza = replace(SHIBA.cabeza, nariz=(21, 13), boca=(19, 16), cejas=(), rubor=(),
+                     orejas=dict.fromkeys(("normal", "arriba", "baja"), caida),
+                     orejas_delante=True)
+    return replace(SHIBA, cabeza=cabeza, delantera=acortar(SHIBA.delantera),
+                   trasera=acortar(SHIBA.trasera), alcance=0.6,
+                   cola=Cuerpo(formas=cadena((0, 0, 2), (-1, -6, 1.8), (0, -11, 1.2))),
+                   posturas=SHIBA.posturas | {"de_pie": de_pie})
 
 
 @pytest.fixture(scope="module")
@@ -75,26 +150,35 @@ def test_otra_raza_da_tiras_validas(tiras_paticorto, estado):
         comprobar_patas(tiras_paticorto[estado])
 
 
+def test_otra_raza_cumple_en_conjunto(tiras_paticorto):
+    comprobar_colores(tiras_paticorto.values())
+    comprobar_partes_quietas(tiras_paticorto)
+
+
 def test_otra_raza_usa_sus_medidas(tiras_paticorto):
     def panza(tira):  # última fila pintada entre las patas de delante y las de detrás
-        return tira.crop((23, 0, 24, 48)).getchannel("A").getbbox()[3]
+        return tira.crop((22, 0, 23, 48)).getchannel("A").getbbox()[3]
 
     def es_nariz(tira, cabeza, nariz):
         x, y = cabeza[0] + nariz[0], cabeza[1] + nariz[1]
-        return all(tira.getpixel((x + i, y)) == (0x25, 0x1A, 0x24, 255) for i in (-1, 0, 1))
+        return all(tira.getpixel((x + i, y)) == (0x2B, 0x12, 0x26, 255) for i in (-1, 0, 1))
 
     shiba = Image.open(D / "shiba/naranja/quieto.png")
     otra = tiras_paticorto[Estado.QUIETO]
-    assert panza(otra) == panza(shiba) + 4
-    assert es_nariz(shiba, (21, 14), (13, 10))
-    assert es_nariz(otra, (21, 18), NARIZ)
+    assert panza(otra) > panza(shiba) + 3
+    assert es_nariz(shiba, (20, 3), (22, 15))
+    assert es_nariz(otra, (20, 7), (21, 13))
 
 
-def test_cabeza_desigual_da_error_claro():
-    with pytest.raises(ValueError, match="filas de la cabeza"):
-        replace(SHIBA, cabeza=SHIBA.cabeza[:-1] + ["CCC"])
+def test_las_orejas_caidas_tapan_la_cara():
+    piezas = paticorto()
+    por_detras = replace(piezas, cabeza=replace(piezas.cabeza, orejas_delante=False))
+    paleta = piezas.colores["naranja"]
+    delante, detras = (dibujar(p, paleta)[Estado.QUIETO][0] for p in (piezas, por_detras))
+    x0, y0, x1, y1 = ImageChops.difference(delante, detras).getbbox(alpha_only=False)
+    assert y1 - y0 > 8
 
 
 def test_cara_fuera_de_la_cabeza_da_error_claro():
-    with pytest.raises(ValueError, match="17x17"):
-        replace(SHIBA, cabeza=[fila[:17] for fila in SHIBA.cabeza])
+    with pytest.raises(ValueError, match="17x24"):
+        replace(SHIBA.cabeza, ancho=17)
