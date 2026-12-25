@@ -1,5 +1,7 @@
 """El globo de texto que sale encima del perrito."""
 
+import re
+from bisect import bisect_left
 from math import ceil
 
 from PySide6.QtCore import QRect, QRectF, Qt, QTimer
@@ -38,9 +40,16 @@ class Globo(QWidget):
         self._cierre.timeout.connect(self.hide)
 
     def decir(self, texto: str, ancla: QRect, area: QRect, segundos: float = 4.0) -> None:
-        """Enseña el texto junto al ancla (el perrito), sin salirse del área."""
+        """Enseña el texto junto al ancla (el perrito), sin salirse del área.
+
+        Sin texto, esconde el globo.
+        """
         self.texto = texto
-        self._medir(texto)
+        if not texto.strip():
+            self._cierre.stop()
+            self.hide()
+            return
+        self._escribir(texto, area.height() - 2 * MARGEN - PICO)
         ancho = max(self.hueco.width() + 2 * MARGEN, ANCHO_MINIMO)
         alto = self.hueco.height() + 2 * MARGEN + PICO
         # Encima del perrito; si no cabe, debajo.
@@ -58,6 +67,22 @@ class Globo(QWidget):
         self.update()
         self.show()
         self._cierre.start(round(segundos * 1000))
+
+    def _escribir(self, texto: str, alto: int) -> None:
+        """Pone el texto y, si no cabe en ese alto, lo corta en una palabra."""
+        self._medir(texto)
+        if self.hueco.height() <= alto:
+            return
+
+        def no_cabe(corte: int) -> bool:
+            self._medir(texto[:corte].rstrip() + "…")
+            return self.hueco.height() > alto
+
+        finales = [palabra.end() for palabra in re.finditer(r"\S+", texto)]
+        # Si no cabe ni la primera palabra, se corta por letras.
+        cortes = range(len(texto)) if no_cabe(finales[0]) else finales
+        ultimo = bisect_left(cortes, True, key=no_cabe) - 1
+        self._medir(texto[:cortes[max(ultimo, 0)]].rstrip() + "…")
 
     def _medir(self, texto: str) -> None:
         self.documento.setPlainText(texto)

@@ -171,6 +171,15 @@ def test_solo_repinta_y_mueve_si_algo_cambia(ventana, mascota, reloj):
     assert ventana.movidas == 1
 
 
+def test_avanza_siempre_lo_mismo_aunque_caiga_en_medios_pixeles(ventana, mascota):
+    xs = []
+    for i in range(6):
+        mascota.x = 900.5 + i
+        ventana.actualizar()
+        xs.append(ventana.x())
+    assert [b - a for a, b in zip(xs, xs[1:])] == [1] * 5
+
+
 def test_mirando_a_la_izquierda_se_voltea(ventana, mascota):
     derecha = imagen(ventana)
     mascota.direccion = -1
@@ -257,7 +266,7 @@ def otro_perro(tmp_path, monkeypatch):
     copytree(modulo.DIBUJOS, carpeta)
     copytree(carpeta / "shiba/naranja", carpeta / "shiba/prueba")
     (carpeta / "shiba/prueba/quieto.png").write_bytes(
-        (carpeta / "shiba/naranja/sentado.png").read_bytes())
+        (carpeta / "shiba/naranja/pensar.png").read_bytes())
     monkeypatch.setattr(modulo, "DIBUJOS", carpeta)
     return carpeta
 
@@ -269,7 +278,7 @@ def test_poner_perro_cambia_al_momento_sin_moverlo(ventana, otro_perro):
     assert ventana.geometry() == sitio
 
 
-@pytest.mark.parametrize("falta", ["carpeta", "archivo", "dañado"])
+@pytest.mark.parametrize("falta", ["carpeta", "archivo", "dañado", "medida"])
 def test_si_faltan_dibujos_sigue_el_mismo_perro(ventana, otro_perro, caplog, falta):
     antes = imagen(ventana)
     color = "prueba"
@@ -277,12 +286,49 @@ def test_si_faltan_dibujos_sigue_el_mismo_perro(ventana, otro_perro, caplog, fal
         color = "invisible"
     elif falta == "archivo":
         (otro_perro / "shiba/prueba/dormir.png").unlink()
-    else:
+    elif falta == "dañado":
         (otro_perro / "shiba/prueba/dormir.png").write_bytes(b"nada")
+    else:  # una tira con dos fotogramas en vez de cuatro
+        (otro_perro / "shiba/prueba/dormir.png").write_bytes(
+            (otro_perro / "shiba/naranja/sentado.png").read_bytes())
     with caplog.at_level(logging.WARNING):
         ventana.poner_perro("shiba", color)
     assert imagen(ventana) == antes
     assert color in caplog.text
+
+
+@pytest.mark.parametrize("medidas, pixeles", [
+    ('{"alcance": 0.5}', 3),
+    ('{"alcance": 1.5}', 9),
+    ('{"alcance": 2}', 12),
+    (None, 6),
+    ("{", 6),
+    ("[]", 6),
+    ("{}", 6),
+    ('{"alcance": 0}', 6),
+    ('{"alcance": -1}', 6),
+    ('{"alcance": NaN}', 6),
+    ('{"alcance": Infinity}', 6),
+    ('{"alcance": true}', 6),
+    ('{"alcance": "largo"}', 6),
+])
+def test_cada_raza_tiene_su_paso(ventana, mascota, otro_perro, medidas, pixeles):
+    archivo = otro_perro / "shiba/medidas.json"
+    archivo.unlink(missing_ok=True)
+    if medidas is not None:
+        archivo.write_text(medidas, "utf-8")
+    ventana.poner_perro("shiba", "prueba")
+    mascota._destino = 1800.0
+    ventana.actualizar()
+    vistos = []
+    for _ in range(3):
+        mascota.x += pixeles - 1
+        ventana.actualizar()
+        vistos.append(ventana.fotograma)
+        mascota.x += 1
+        ventana.actualizar()
+        vistos.append(ventana.fotograma)
+    assert vistos == [0, 1, 1, 2, 2, 3]
 
 
 def test_arranca_con_el_de_fabrica_si_el_elegido_no_tiene_dibujos(qtbot, ventana, caplog):
@@ -361,6 +407,18 @@ def test_soltar_la_captura_no_estropea_un_clic(ventana, mascota):
     quitar_captura(ventana)  # Windows avisa también al soltar el botón
     soltar(ventana, 960, 1000)
     assert mascota.llamadas == ["clic"]
+
+
+def test_sin_captura_no_empieza_un_arrastre(ventana, mascota):
+    pulsar(ventana, 960, 1000)
+    quitar_captura(ventana)
+    arrastrar(ventana, 900, 900)
+    arrastrar(ventana, 960, 1000)
+    soltar(ventana, 960, 1000)
+    assert mascota.llamadas == []
+    pulsar(ventana, 960, 1000)  # al volver a pulsar, todo funciona
+    arrastrar(ventana, 900, 900)
+    assert mascota.estado == Estado.COLGADO
 
 
 def test_boton_derecho_pide_el_menu(qtbot, ventana, mascota):
@@ -480,6 +538,44 @@ def test_un_globo_minimo_conserva_su_forma(globo):
         assert foto.pixelColor(10, y) == borde
         assert foto.pixelColor(globo.width() - 11, y) == borde
     assert foto.pixelColor(10, cuerpo + 1).alpha() == 0
+
+
+@pytest.mark.parametrize("texto", ["", "  \n "])
+def test_sin_texto_no_hay_globo(globo, texto):
+    ancla = QRect(888, 896, 144, 144)
+    globo.decir(FRASE, ancla, AREA_QT)
+    globo.decir(texto, ancla, AREA_QT)
+    assert not globo.isVisible()
+
+
+@pytest.mark.parametrize("texto", ["palabra " * 600, "x" * 20000])
+def test_un_texto_larguisimo_se_corta_y_cabe_en_el_area(globo, texto):
+    globo.decir(texto, QRect(888, 896, 144, 144), AREA_QT)
+    assert AREA_QT.contains(globo.geometry())
+    assert globo.height() > AREA_QT.height() - 40  # aprovecha el sitio
+    assert globo.documento.size().height() <= globo.hueco.height()
+    visto = globo.documento.toPlainText()
+    assert visto.endswith("…") and texto.startswith(visto[:-1])
+    if " " in texto:
+        assert visto.endswith("palabra…")
+
+
+def punta_del_pico(globo, fila):
+    """La x, en la pantalla, del centro de lo que hay pintado en esa fila."""
+    foto = imagen(globo)
+    xs = [x for x in range(foto.width()) if foto.pixelColor(x, fila).alpha()]
+    assert len(xs) < 12  # solo la punta, no el cuerpo
+    return globo.x() + (xs[0] + xs[-1] + 1) / 2
+
+
+@pytest.mark.parametrize("x", [0, 888, 1920 - 144])
+@pytest.mark.parametrize("y", [0, 1040 - 144])
+@pytest.mark.parametrize("texto", [FRASE, "palabra " * 38])
+def test_el_pico_senala_al_perrito(globo, x, y, texto):
+    globo.decir(texto, QRect(x, y, 144, 144), AREA_QT)
+    debajo = y == 0
+    fila = 0 if debajo else globo.height() - 1
+    assert abs(punta_del_pico(globo, fila) - (x + 72)) <= 1
 
 
 def test_el_texto_nunca_es_html(globo):

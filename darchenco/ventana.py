@@ -9,9 +9,10 @@ import logging
 import time
 from collections.abc import Callable
 from ctypes import wintypes
+from math import floor, inf
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QPointF, QRect, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -54,15 +55,36 @@ def es_caricia(puntos: list[tuple[float, float]]) -> bool:
     return cambios >= CAMBIOS_CARICIA
 
 
-def _leer_tiras(raza: str, color: str) -> dict[Estado, QImage]:
-    """Los dibujos de ese perro. Lanza FileNotFoundError si falta alguno o está dañado."""
+def _leer_tiras(raza: str, color: str, animaciones: dict) -> dict[Estado, QImage]:
+    """Los dibujos de ese perro. Lanza ValueError si alguno falta o no mide lo que debe."""
     tiras = {}
     for estado in Estado:
         ruta = DIBUJOS / raza / color / f"{estado}.png"
         tiras[estado] = QImage(str(ruta))
-        if tiras[estado].isNull():
-            raise FileNotFoundError(ruta)
+        medida = QSize(animaciones[estado]["fotogramas"] * LADO_DIBUJO, LADO_DIBUJO)
+        if tiras[estado].size() != medida:  # también si no se ha podido leer
+            raise ValueError(f"{ruta} falta, está dañado o no mide lo que debe")
     return tiras
+
+
+def _leer_alcance(raza: str) -> float:
+    """Lo largo que es el paso de esa raza, comparado con el del shiba."""
+    ruta = DIBUJOS / raza / "medidas.json"
+    try:
+        alcance = json.loads(ruta.read_text("utf-8"))["alcance"]
+        if type(alcance) in (int, float) and 0 < alcance < inf:
+            return alcance
+    except FileNotFoundError:
+        return 1.0
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    _registro.warning("%s no vale; se usa el paso normal", ruta)
+    return 1.0
+
+
+def _redondear(valor: float) -> int:
+    """Los medios siempre hacia arriba; round() los reparte y el andar sale a tirones."""
+    return floor(valor + 0.5)
 
 
 class VentanaPerrito(QWidget):
@@ -80,6 +102,7 @@ class VentanaPerrito(QWidget):
         self._animaciones = json.loads((DIBUJOS / "animaciones.json").read_text("utf-8"))
         self._tiras: dict[Estado, QImage] = {}
         self._ampliados: dict[tuple[Estado, int, int], QPixmap] = {}
+        self._alcance = 1.0
         self._lado = mascota.lado
         self._dibujo = QPixmap()  # lo que se ve ahora
         self._estado: Estado | None = None
@@ -91,6 +114,7 @@ class VentanaPerrito(QWidget):
         self._pulsado: QPointF | None = None  # dónde se pulsó el botón izquierdo
         self._agarre = QPointF()  # del puntero a las patas, al pulsar
         self._arrastrando = False
+        self._sin_captura = False  # Windows ya no avisará si se suelta fuera
         self._roces: list[tuple[float, float]] = []  # el puntero pasando por encima
 
         self.poner_perro(mascota.ajustes.raza, mascota.ajustes.color)
@@ -100,10 +124,11 @@ class VentanaPerrito(QWidget):
     def poner_perro(self, raza: str, color: str) -> None:
         """Cambia los dibujos al momento. Si no están, sigue el perro que había."""
         try:
-            self._tiras = _leer_tiras(raza, color)
-        except FileNotFoundError as error:
-            _registro.warning("No se puede poner el perro %s %s: falta %s", raza, color, error)
+            self._tiras = _leer_tiras(raza, color, self._animaciones)
+        except ValueError as error:
+            _registro.warning("No se puede poner el perro %s %s: %s", raza, color, error)
             return
+        self._alcance = _leer_alcance(raza)
         self._ampliados.clear()
         self.actualizar()
 
@@ -120,8 +145,8 @@ class VentanaPerrito(QWidget):
         if dibujo is not self._dibujo:
             self._dibujo = dibujo
             self.update()
-        sitio = QRect(round(mascota.x - self._lado / 2), round(mascota.y) - self._lado,
-                      self._lado, self._lado)
+        sitio = QRect(_redondear(mascota.x - self._lado / 2),
+                      _redondear(mascota.y) - self._lado, self._lado, self._lado)
         if sitio != self.geometry():
             self.setGeometry(sitio)
 
@@ -137,7 +162,8 @@ class VentanaPerrito(QWidget):
         animacion = self._animaciones[self._estado]
         if self._estado == Estado.CAMINAR:
             # Según lo andado y no según el tiempo, para que las patas no resbalen.
-            paso = VELOCIDAD_DEL_PASO * animacion["ms"] / 1000 * self._lado / LADO_DEL_PASO
+            paso = (VELOCIDAD_DEL_PASO * animacion["ms"] / 1000
+                    * self._lado / LADO_DEL_PASO * self._alcance)
             pasados = int(self._recorrido / paso + _MARGEN)
         else:
             pasados = int((ahora - self._desde) * 1000 / animacion["ms"] + _MARGEN)
@@ -165,6 +191,7 @@ class VentanaPerrito(QWidget):
     def mousePressEvent(self, evento) -> None:
         self._roces.clear()
         if evento.button() == Qt.LeftButton:
+            self._sin_captura = False
             self._pulsado = evento.globalPosition()
             self._agarre = QPointF(self._mascota.x, self._mascota.y) - self._pulsado
 
@@ -193,9 +220,11 @@ class VentanaPerrito(QWidget):
     def nativeEvent(self, tipo, mensaje):
         # Otra ventana se ha quedado el ratón y no llegará el aviso de soltar.
         # También ocurre al soltar un clic normal, que no se debe perder.
-        if self._arrastrando and (
+        if self._pulsado is not None and (
                 wintypes.MSG.from_address(int(mensaje)).message == _WM_CAPTURECHANGED):
-            self._olvidar_boton()
+            self._sin_captura = True
+            if self._arrastrando:
+                self._olvidar_boton()
         return False, 0
 
     def _arrastrar(self, puntero: QPointF) -> None:
@@ -204,6 +233,9 @@ class VentanaPerrito(QWidget):
         if not self._arrastrando:
             movido = puntero - self._pulsado
             if QPointF.dotProduct(movido, movido) <= ARRASTRE_MINIMO ** 2:
+                return
+            if self._sin_captura:
+                self._pulsado = None  # hasta que se vuelva a pulsar
                 return
             self._arrastrando = True
             self._mascota.agarrar()
