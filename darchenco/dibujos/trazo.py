@@ -91,12 +91,12 @@ def plano(letra, puntos, sitio):
     return {p: letra for p in _pixeles([puntos], sitio) if en_poligono(puntos, *sitio.original(*p))}
 
 
-def volumen(formas, pelajes, sitio=Sitio(), manchas=(), mechones=(), suave=3):
+def volumen(formas, pelajes, sitio=Sitio(), manchas=(), mechones=(), surcos=(), suave=3):
     """Une las formas en un solo cuerpo y lo pinta con luz.
 
     `pelajes` da los cinco tonos, de sombra a luz, de cada clase de pelo; todo es "base" salvo lo
     que tapen las `manchas` (pelo, forma). Los `mechones` son puntos donde el pelo hace sombra y
-    brillo. `suave` funde las formas entre sí; las grandes llevan además un tramado que redondea
+    brillo, y los `surcos`, líneas de puntos con el borde interior. `suave` funde las formas entre sí; las grandes llevan además un tramado que redondea
     el paso de un tono a otro.
     """
     alturas = {}
@@ -132,6 +132,13 @@ def volumen(formas, pelajes, sitio=Sitio(), manchas=(), mechones=(), suave=3):
             if contiene(forma, *sitio.original(*p)):
                 pelo = clase
         dibujo[p] = pelajes[pelo][tono]
+    for surco in surcos:
+        for (x1, y1), (x2, y2) in zip(surco, surco[1:]):
+            pasos = math.ceil(2 * math.hypot(x2 - x1, y2 - y1))
+            for i in range(pasos + 1):
+                p = sitio.pixel(x1 + (x2 - x1) * i / pasos, y1 + (y2 - y1) * i / pasos)
+                if p in dibujo:
+                    dibujo[p] = "K"
     return dibujo
 
 

@@ -11,10 +11,12 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Cuerpo:
-    """Volumen con sus manchas (pelo, forma) y los puntos donde asoma un mechón."""
+    """Volumen con sus manchas (pelo, forma), los puntos donde asoma un mechón y los surcos,
+    líneas oscuras que separan un pliegue o una vuelta de la cola."""
     formas: tuple
     manchas: tuple = ()
     mechones: tuple = ()
+    surcos: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -75,15 +77,14 @@ class Piezas:
     posturas: dict     # de_pie, aire, panza_arriba, ovillo, en_vilo y sentado
 
 
-def rosca(cx, cy, radio, grosor, desde, vueltas):
-    """Cola enroscada: cápsulas en espiral que se afinan en las puntas. Ángulos en grados."""
+def espiral(cx, cy, desde, hasta, radio, radio_final):
+    """Puntos de una espiral alrededor de (cx, cy). Ángulos en grados, 0 a la derecha y 90 abajo."""
     puntos = []
-    for i in range(13):
-        t = i / 12
-        angulo, r = math.radians(desde + vueltas * t), radio * (1 - 0.45 * t)
-        puntos.append((cx + r * math.cos(angulo), cy + r * math.sin(angulo),
-                       grosor * (0.55 + 0.45 * math.sin(math.pi * min(1, t * 1.1 + 0.12)))))
-    return cadena(*puntos)
+    for i in range(17):
+        t = i / 16
+        angulo, r = math.radians(desde + (hasta - desde) * t), radio + (radio_final - radio) * t
+        puntos.append((cx + r * math.cos(angulo), cy + r * math.sin(angulo)))
+    return tuple(puntos)
 
 
 def cadena(*puntos):
@@ -144,8 +145,10 @@ SHIBA = Piezas(
         orejas_delante=False,
         ojos=((10, 10), (17, 10)), cejas=((11, 7), (17, 7)), nariz=(22, 15), boca=(20, 18),
         rubor=((6, 17),), eje=(11, 14), collar=(12, 21, 9, 5.6)),
-    cola=Cuerpo(formas=rosca(-1, -6, 4.2, 4.4, 75, 300),
-                manchas=(("claro", (0, -5.5, 3.3, 3.3)),)),
+    # Rosca: sube por detrás, pasa por encima y la punta se mete hacia dentro.
+    cola=Cuerpo(formas=((-1, -6.5, 7.2, 7),),
+                manchas=(("claro", (0.2, -5.4, 5.2, 5.4)),),
+                surcos=(((-1.5, 2),) + espiral(0, -5, 130, 430, 3.9, 1.2),)),
     delantera=Pata(radios=(3.6, 2.6, 2.0, 2.0), huesos=(5.4, 5.2), tobillo=(-0.4, -2), codo=1,
                    calcetin=4),
     trasera=Pata(radios=(5.4, 3.2, 1.9, 1.9), huesos=(5.2, 4.6), tobillo=(-2.2, -4.2), codo=-1,
@@ -192,15 +195,15 @@ SHIBA = Piezas(
                         mechones=((11, 43), (16, 44)))),
         "en_vilo": Postura(
             tronco=Cuerpo(
-                formas=((19, 22, 7, 17, 32, 6.6), (18.5, 9, 4.6, 18, 19, 7.4)),
-                manchas=(("claro", ((22, 18), (24, 25), (22, 28), (23, 31), (20, 35), (22, 42),
-                                    (34, 42), (34, 18))),),
-                mechones=((12, 29),)),
-            cabeza=(20, 4),
-            patas={"trasera": (17, 33, 0), "delantera": (23, 27, 0),
-                   "trasera_lejana": (20, 32, 0), "delantera_lejana": (26, 27, 0)},
-            rabo=Cuerpo(formas=cadena((13, 33, 2.6), (10, 36, 3.4), (9, 40, 3.2), (12, 42, 2.2)),
-                        manchas=(("claro", ((10, 38), (17, 38), (17, 47), (10, 47))),))),
+                formas=((20, 19, 6, 19, 28, 6.2), (19, 28, 6.2, 19, 36, 5.2)),
+                manchas=(("claro", ((23, 20), (24, 27), (22, 31), (23, 35), (20, 44), (34, 44),
+                                    (34, 20))),),
+                mechones=((13, 31),)),
+            cabeza=(12, 2),
+            patas={"trasera": (18.5, 36, 0), "delantera": (22.5, 26, 0),
+                   "trasera_lejana": (21, 35, 0), "delantera_lejana": (26, 26, 0)},
+            rabo=Cuerpo(formas=cadena((15, 33, 2.4), (10.5, 35, 2.8), (8, 39, 2.8), (9.5, 42.5, 1.9)),
+                        manchas=(("claro", ((3, 41), (16, 40), (16, 48), (3, 48))),))),
         "sentado": Postura(
             tronco=Cuerpo(
                 formas=((16, 39, 8.2, 7.8), (17.5, 36, 7, 27, 28, 6.8), (27, 28, 6.8, 29, 33, 6)),

@@ -23,7 +23,7 @@ LADO = 48
 SUELO = LADO - 2  # última fila de relleno; debajo solo va el borde
 PISADA = 44.6     # altura del centro de un pie apoyado
 EJE_AIRE = (20, 30)  # centro sobre el que gira el cuerpo en el aire
-PELLIZCO = (17, 4)   # por donde lo sujeta el ratón
+PELLIZCO = (24, 4)   # por donde lo sujeta el ratón
 CARPETA = Path(__file__).parent
 
 # --- Rasgos y símbolos comunes a todas las razas -----------------------------
@@ -94,7 +94,7 @@ class Perro:
 
     def cuerpo(self, cuerpo, sitio=Sitio(), suave=3):
         return volumen(cuerpo.formas, self.piezas.pelajes, sitio, cuerpo.manchas,
-                       cuerpo.mechones, suave)
+                       cuerpo.mechones, cuerpo.surcos, suave)
 
     def sitio_cabeza(self, x, y, giro=0.0, espejo=False):
         return Sitio(x, y, giro, self.piezas.cabeza.eje, espejo)
@@ -260,21 +260,17 @@ class Perro:
             self.poner_pata(cuadro, cual, (x, y), (x + pie[0] * alcance, y + pie[1] * alcance),
                             pisa=False)
 
-        cuadro = {}
-        colgar("trasera_lejana", (6, 8))
-        colgar("delantera_lejana", (8, 8))
+        cuadro = self.cuerpo(postura.rabo, sitio, suave=1)
+        colgar("trasera_lejana", (7, 8))
+        colgar("delantera_lejana", (5, 9.5))
         poner(cuadro, self.cuerpo(postura.tronco, sitio), "K")
-        for x, largo in ((-0.5, 8), (0, 10)):  # pliegues de la piel estirada
-            for paso in range(2, largo):
-                cuadro[sitio.pixel(PELLIZCO[0] + x * paso, PELLIZCO[1] + paso)] = self.sombra
-        poner(cuadro, self.cuerpo(postura.rabo, sitio, suave=1), self.sombra)
-        colgar("trasera", (4, 8))
-        colgar("delantera", (5, 10))
+        colgar("trasera", (4, 8.8))
+        colgar("delantera", (2.5, 11))
         ex, ey = self.piezas.cabeza.eje
         x, y = postura.cabeza
         x, y = sitio.pixel(x + ex, y + ey)
-        self.poner_cabeza(cuadro, self.sitio_cabeza(x - ex, y - ey, 0.12), ojos="aburridos",
-                          boca="recta", orejas="baja")
+        self.poner_cabeza(cuadro, self.sitio_cabeza(x - ex, y - ey, 0.12 + giro), ojos="aburridos",
+                          boca="recta")
         return cuadro
 
     def sentado(self, vaiven=0.0, cabeza_dy=0):
@@ -376,7 +372,7 @@ def gafitas(perro):
 
 
 def colgado(perro):
-    return [perro.terminar(perro.en_vilo(giro)) for giro in (-0.15, 0, 0.15, 0)]
+    return [perro.terminar(perro.en_vilo(giro)) for giro in (-0.1, 0, 0.1, 0)]
 
 
 def sentado(perro):
