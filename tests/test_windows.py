@@ -119,6 +119,7 @@ def abrir(qtbot):
             Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | mas_opciones)
         ventana.setAttribute(Qt.WA_ShowWithoutActivating)
         ventana.setGeometry(200, 200, 400, 300)
+        ventana.setWindowOpacity(0)  # ni se ve ni la toca el ratón de quien use el PC
         qtbot.addWidget(ventana)
         ventana.show()
         abiertas.append(ventana)
