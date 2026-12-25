@@ -248,6 +248,17 @@ def test_ajustes_se_abre_con_el_foco(darchenco):
     assert darchenco.panel.activaciones == 1
 
 
+@pytest.mark.parametrize("tamano, lado", [(1, 48), (2, 96), (3, 144)])
+def test_los_tres_tamanos_se_ven_y_se_guardan(darchenco, ajustes_abiertos, tamano, lado):
+    ajustes_abiertos.tamano[3 if tamano == 1 else 1].click()
+    ajustes_abiertos.tamano[tamano].click()
+    assert darchenco.mascota.lado == darchenco.ventana.width() == lado
+    assert cargar().tamano == tamano
+
+
+def test_de_fabrica_es_pequeno():
+    assert Ajustes().tamano == 1
+
 def test_cambiar_el_tamano_se_ve_y_se_guarda(darchenco, ajustes_abiertos):
     ajustes_abiertos.tamano[2].click()
     assert darchenco.mascota.lado == 96
@@ -415,7 +426,7 @@ def test_restablecer_pide_confirmacion(arrancar):
     a.panel.restablecer.click()
     a.panel.si_restablecer.click()
     assert a.ajustes == cargar() == Ajustes()
-    assert a.panel.tamano[3].isChecked() and a.panel.nombre.text() == ""
+    assert a.panel.tamano[1].isChecked() and a.panel.nombre.text() == ""
 
 
 def test_abrir_carpeta_de_datos(darchenco, ajustes_abiertos, monkeypatch, tmp_path):

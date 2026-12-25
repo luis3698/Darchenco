@@ -165,7 +165,7 @@ def test_valor_malo_solo_afecta_a_su_campo(datos):
 
 
 @pytest.mark.parametrize("campo, valor", [
-    ("tamano", True), ("tamano", 2.0), ("tamano", 1), ("tamano", 4),
+    ("tamano", True), ("tamano", 2.0), ("tamano", 0), ("tamano", 4),
     ("velocidad", True), ("velocidad", 19), ("velocidad", 201),
     ("minutos_dormir", True), ("minutos_dormir", 0), ("minutos_dormir", 121),
     ("paseo", "nada"), ("paseo", ["poco"]),

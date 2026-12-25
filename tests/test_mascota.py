@@ -12,14 +12,14 @@ VENTANA = Superficie(7, 100, 700, 400)
 
 @pytest.fixture
 def perro():
-    return Mascota(Ajustes(), AREA, random.Random(1))
+    return Mascota(Ajustes(tamano=3), AREA, random.Random(1))
 
 def pasar(m, segundos, superficies=(SUELO,), area=AREA):
     for _ in range(round(segundos * 30)):
         m.avanzar(1 / 30, list(superficies), area)
 
 def test_no_sale_de_la_pantalla():
-    m = Mascota(Ajustes(paseo="mucho", velocidad=200), AREA, random.Random(2))
+    m = Mascota(Ajustes(tamano=3, paseo="mucho", velocidad=200), AREA, random.Random(2))
     xs = []
     for _ in range(30 * 300):
         m.avanzar(1 / 30, [SUELO], AREA)

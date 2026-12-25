@@ -247,7 +247,8 @@ class Panel(QWidget):
     def _montar_perrito(self, columna: QVBoxLayout) -> None:
         columna.addWidget(self._titulo("Perrito"))
         filas = self._formulario(columna)
-        self.tamano = self._opciones(filas, "Tamaño", "tamano", {2: "Pequeño", 3: "Grande"})
+        self.tamano = self._opciones(filas, "Tamaño", "tamano",
+                                     {1: "Pequeño", 2: "Mediano", 3: "Grande"})
         self.velocidad = QSlider(Qt.Horizontal, minimum=20, maximum=200, singleStep=10,
                                  pageStep=30)
         self.velocidad.setMaximumWidth(240)

@@ -23,7 +23,7 @@ registro = logging.getLogger(__name__)
 
 @dataclass
 class Ajustes:
-    tamano: int = 3
+    tamano: int = 1  # veces el dibujo de 48 píxeles
     velocidad: int = 60  # píxeles por segundo
     paseo: str = "normal"
     subir_ventanas: bool = True
@@ -48,7 +48,7 @@ def _es_entero(valor, minimo: int, maximo: int) -> bool:
 
 # Qué admite cada campo. color y nombres se validan aparte.
 _ADMITE = {
-    "tamano": lambda v: _es_entero(v, 2, 3),
+    "tamano": lambda v: _es_entero(v, 1, 3),
     "velocidad": lambda v: _es_entero(v, 20, 200),
     "paseo": lambda v: v in ("poco", "normal", "mucho"),
     "subir_ventanas": _es_si_o_no,

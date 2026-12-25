@@ -79,7 +79,7 @@ def reloj():
 
 @pytest.fixture
 def mascota():
-    return MascotaEspia(Ajustes())
+    return MascotaEspia(Ajustes(tamano=3))
 
 
 @pytest.fixture
@@ -351,7 +351,7 @@ def test_cada_raza_tiene_su_paso(ventana, mascota, otro_perro, medidas, pixeles)
 
 
 def test_arranca_con_el_de_fabrica_si_el_elegido_no_tiene_dibujos(qtbot, ventana, caplog):
-    otra = VentanaPerrito(MascotaEspia(Ajustes(raza="gato", color="verde")))
+    otra = VentanaPerrito(MascotaEspia(Ajustes(tamano=3, raza="gato", color="verde")))
     qtbot.addWidget(otra)
     assert imagen(otra) == imagen(ventana)
     assert otra.perro == ("shiba", "naranja")
