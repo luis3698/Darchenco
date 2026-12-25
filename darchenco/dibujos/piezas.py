@@ -76,6 +76,7 @@ class Cabeza:
     rubor: tuple            # vacío si no se le nota
     eje: tuple              # centro sobre el que se ladea y se refleja
     collar: tuple           # centro de la elipse que asoma bajo la cabeza, y sus radios
+    lejana_detras: bool = False  # con las orejas por delante, la lejana asoma tras la cabeza
     rasgos: dict = field(default_factory=dict)  # los que cambian de los comunes de `generar.py`:
                             # ("ojos", gesto), ("boca", gesto) o "nariz" -> su dibujo
 
@@ -128,4 +129,5 @@ def cadena(*puntos):
 # Una línea por raza: el id, que es también el nombre de su archivo en `perros`.
 PIEZAS = {raza: import_module(f"darchenco.dibujos.perros.{raza}").PERRO for raza in (
     "shiba",
+    "salchicha",
 )}

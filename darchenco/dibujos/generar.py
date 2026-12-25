@@ -107,8 +107,8 @@ class Perro:
         """`mira` desplaza los rasgos y `gafas` es la columna del brillo del cristal."""
         cabeza = self.piezas.cabeza
         cara = self.cuerpo(cabeza.cuerpo, sitio)
-        formas = [plano(letra, puntos, sitio)
-                  for oreja in reversed(cabeza.orejas[orejas]) for letra, puntos in oreja]
+        cercana, lejana = ([plano(letra, puntos, sitio) for letra, puntos in oreja]
+                           for oreja in cabeza.orejas[orejas])
 
         def rasgo(filas, punto, dx=0, dy=0):
             """Pone un rasgo centrado en ese punto, sin deformarlo al ladear la cabeza."""
@@ -118,14 +118,17 @@ class Perro:
                 dx = -dx
             cara.update(mapa(filas, x + dx - len(filas[0]) // 2, y + dy))
 
-        if cabeza.orejas_delante:
-            for forma in formas:
-                poner(cara, forma, self.sombra)
-        else:
-            atras = {}
-            for forma in formas:
-                atras |= forma
-            cara = atras | cara
+        detras, delante = [], lejana + cercana
+        if not cabeza.orejas_delante:
+            detras, delante = delante, []
+        elif cabeza.lejana_detras:
+            detras, delante = lejana, cercana
+        atras = {}
+        for forma in detras:
+            atras |= forma
+        cara = atras | cara
+        for forma in delante:
+            poner(cara, forma, self.sombra)
         for punto in cabeza.rubor:
             rasgo(["pp"], punto)
         for punto in cabeza.cejas:
