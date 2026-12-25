@@ -11,7 +11,9 @@ from ctypes import wintypes
 from darchenco.superficies import Rect, Ventana
 
 _CLASES_DEL_ESCRITORIO = {"Progman", "WorkerW"}
-_CLASES_SIN_INTERES = _CLASES_DEL_ESCRITORIO | {"Shell_TrayWnd"}  # y la barra de tareas
+_SELECTOR_DE_VENTANAS = "XamlExplorerHostIslandWindow"  # Alt+Tab y Win+Tab
+# Y la barra de tareas y el selector, que está de paso.
+_CLASES_SIN_INTERES = _CLASES_DEL_ESCRITORIO | {"Shell_TrayWnd", _SELECTOR_DE_VENTANAS}
 _ANCHO_MINIMO, _ALTO_MINIMO = 200, 100
 
 _DWMWA_EXTENDED_FRAME_BOUNDS = 9  # bordes que se ven, sin el margen invisible
@@ -22,6 +24,7 @@ _PPP_AL_100 = 96
 _GWL_STYLE, _GWL_EXSTYLE = -16, -20
 _WS_CAPTION = 0x00C00000  # barra de título
 _WS_EX_TRANSPARENT = 0x20  # los clics la atraviesan
+_WS_EX_NOACTIVATE = 0x08000000  # no se puede poner en primer plano, como la capa de NVIDIA
 
 _registro = logging.getLogger(__name__)
 _fallo_apuntado = False
@@ -65,17 +68,22 @@ _declarar(_shcore.GetDpiForMonitor, wintypes.LONG, wintypes.HMONITOR, ctypes.c_i
 
 
 def es_util(visible: bool, minimizada: bool, oculta_dwm: bool, titulo: int, clase: str,
-            rect: Rect, atraviesa_clics: bool = False) -> bool:
+            rect: Rect, es_capa: bool = False) -> bool:
     """Si es una ventana que se ve y en la que merece la pena fijarse.
 
-    Del título basta con saber si hay: llega su longitud. Las capas que dejan
-    pasar los clics (grabadoras, gráfica) no cuentan: esconderían a las demás.
+    Del título basta con saber si hay: llega su longitud. Las capas (grabadoras,
+    gráfica) no cuentan: esconderían a las demás.
     """
     return bool(
-        visible and not minimizada and not oculta_dwm and not atraviesa_clics and titulo
+        visible and not minimizada and not oculta_dwm and not es_capa and titulo
         and clase not in _CLASES_SIN_INTERES
         and rect.ancho >= _ANCHO_MINIMO and rect.alto >= _ALTO_MINIMO
     )
+
+
+def es_capa(estilo_extendido: int) -> bool:
+    """Si es algo puesto encima de la pantalla y no una ventana que se pueda usar."""
+    return bool(estilo_extendido & (_WS_EX_TRANSPARENT | _WS_EX_NOACTIVATE))
 
 
 def cubre(rect: Rect, monitor: Rect, clase: str) -> bool:
@@ -88,14 +96,14 @@ def cubre(rect: Rect, monitor: Rect, clase: str) -> bool:
 
 
 def es_pantalla_completa(rect: Rect, monitor: Rect, clase: str, maximizada: bool,
-                         estilo: int, atraviesa_clics: bool) -> bool:
+                         estilo: int, es_capa: bool) -> bool:
     """Si la ventana activa llena la pantalla y no es una ventana normal.
 
     Sin barra de tareas a la vista, una maximizada también tapa todo el monitor:
     se la reconoce porque conserva su barra de título.
     """
     normal_maximizada = maximizada and estilo & _WS_CAPTION == _WS_CAPTION
-    return not normal_maximizada and not atraviesa_clics and cubre(rect, monitor, clase)
+    return not normal_maximizada and not es_capa and cubre(rect, monitor, clase)
 
 
 def a_logico(rect: Rect, monitor: Rect, escala: float) -> Rect:
@@ -134,8 +142,8 @@ def _clase(hwnd: int) -> str | None:
     return texto.value if _user32.GetClassNameW(hwnd, texto, len(texto)) else None
 
 
-def _atraviesa_clics(hwnd: int) -> bool:
-    return bool(_user32.GetWindowLongW(hwnd, _GWL_EXSTYLE) & _WS_EX_TRANSPARENT)
+def _es_capa(hwnd: int) -> bool:
+    return es_capa(_user32.GetWindowLongW(hwnd, _GWL_EXSTYLE))
 
 
 def _monitor(hwnd: int) -> tuple[Rect, float] | None:
@@ -160,7 +168,7 @@ def _leer_ventana(hwnd: int) -> Ventana | None:
         return None
     rect = a_logico(bordes, *monitor)
     util = es_util(True, bool(_user32.IsIconic(hwnd)), bool(oculta.value),
-                   _user32.GetWindowTextLengthW(hwnd), clase, rect, _atraviesa_clics(hwnd))
+                   _user32.GetWindowTextLengthW(hwnd), clase, rect, _es_capa(hwnd))
     return Ventana(hwnd, rect) if util else None
 
 
@@ -190,14 +198,19 @@ def listar_ventanas(excluir: set[int]) -> list[Ventana]:
     return ventanas
 
 
-def hay_pantalla_completa(excluir: set[int]) -> bool:
-    """Si la ventana activa ocupa todo su monitor (un juego, un vídeo...)."""
+def hay_pantalla_completa(excluir: set[int]) -> bool | None:
+    """Si la ventana activa ocupa todo su monitor (un juego, un vídeo...).
+
+    None mientras se está cambiando de ventana con Alt+Tab o Win+Tab: no se sabe.
+    """
     hwnd = _user32.GetForegroundWindow()
     if not hwnd or hwnd in excluir or not _user32.IsWindowVisible(hwnd):
         return False
     clase, bordes, monitor = _clase(hwnd), _bordes(hwnd), _monitor(hwnd)
     if clase is None or bordes is None or monitor is None:
         return False
+    if clase == _SELECTOR_DE_VENTANAS:
+        return None
     return es_pantalla_completa(
         bordes, monitor[0], clase, bool(_user32.IsZoomed(hwnd)),
-        _user32.GetWindowLongW(hwnd, _GWL_STYLE), _atraviesa_clics(hwnd))
+        _user32.GetWindowLongW(hwnd, _GWL_STYLE), _es_capa(hwnd))

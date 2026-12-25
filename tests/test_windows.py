@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QWidget
 
 from darchenco import windows
 from darchenco.superficies import Rect
-from darchenco.windows import (a_logico, cubre, es_pantalla_completa, es_util,
+from darchenco.windows import (a_logico, cubre, es_capa, es_pantalla_completa, es_util,
                                hay_pantalla_completa, listar_ventanas)
 
 UTIL = dict(visible=True, minimizada=False, oculta_dwm=False, titulo="Notas",
@@ -24,7 +24,7 @@ def test_ventana_normal_es_util():
     {"visible": False},
     {"minimizada": True},
     {"oculta_dwm": True},
-    {"atraviesa_clics": True},
+    {"es_capa": True},
     {"titulo": ""},
     {"clase": "Progman"},
     {"clase": "WorkerW"},
@@ -34,6 +34,18 @@ def test_ventana_normal_es_util():
 ])
 def test_ventanas_que_no_sirven(cambio):
     assert not es_util(**UTIL | cambio)
+
+
+@pytest.mark.parametrize("estilo, capa", [
+    (0x8080080, True),  # la capa de NVIDIA: invisible y del tamaño de la pantalla
+    (0x08000000, True),  # WS_EX_NOACTIVATE
+    (0x20, True),  # WS_EX_TRANSPARENT
+    (0x80080, False),  # translúcida y de herramientas, pero se puede usar
+    (0x100, False),
+    (0, False),
+])
+def test_una_capa_se_reconoce_por_su_estilo(estilo, capa):
+    assert es_capa(estilo) is capa
 
 
 def test_tamano_minimo_justo():
@@ -62,7 +74,7 @@ def test_el_escritorio_no_cubre(clase):
 
 
 COMPLETA = dict(rect=MONITOR, monitor=MONITOR, clase="Juego", maximizada=False,
-                estilo=0, atraviesa_clics=False)
+                estilo=0, es_capa=False)
 
 
 @pytest.mark.parametrize("cambio", [
@@ -78,7 +90,7 @@ def test_es_pantalla_completa(cambio):
 @pytest.mark.parametrize("cambio", [
     # Con la barra de tareas oculta, o en un monitor sin ella.
     {"maximizada": True, "estilo": CON_BARRA_DE_TITULO},
-    {"atraviesa_clics": True},
+    {"es_capa": True},
     {"rect": Rect(0, 0, 1920, 1040)},
     {"clase": "Progman"},
 ])
@@ -115,8 +127,7 @@ def abrir(qtbot):
     def _abrir(mas_opciones=Qt.WindowType(0)) -> QWidget:
         ventana = QWidget()
         ventana.setWindowTitle("prueba de Darchenco")
-        ventana.setWindowFlags(
-            Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | mas_opciones)
+        ventana.setWindowFlags(Qt.FramelessWindowHint | mas_opciones)
         ventana.setAttribute(Qt.WA_ShowWithoutActivating)
         ventana.setGeometry(200, 200, 400, 300)
         ventana.setWindowOpacity(0)  # ni se ve ni la toca el ratón de quien use el PC
@@ -148,9 +159,13 @@ def test_ventana_real_aparece_y_desaparece(abrir, qtbot):
     qtbot.waitUntil(lambda: _buscar(id_ventana) is None, timeout=2000)
 
 
-def test_no_cuenta_las_que_dejan_pasar_los_clics(abrir, qtbot):
+CAPAS = [Qt.WindowTransparentForInput, Qt.WindowDoesNotAcceptFocus | Qt.Tool]
+
+
+@pytest.mark.parametrize("opcion", CAPAS)
+def test_no_cuenta_las_capas(abrir, qtbot, opcion):
     normal = int(abrir().winId())
-    capa = int(abrir(Qt.WindowTransparentForInput).winId())
+    capa = int(abrir(opcion).winId())
     qtbot.waitUntil(lambda: _buscar(normal) is not None, timeout=2000)
     assert _buscar(capa) is None
 
@@ -225,12 +240,23 @@ def test_maximizada_con_barra_de_titulo_no_es_pantalla_completa(
     assert not hay_pantalla_completa(set())
 
 
-def test_una_capa_que_deja_pasar_los_clics_no_es_pantalla_completa(
-        abrir, qtbot, activa_a_pantalla_completa, monkeypatch):
-    capa = int(abrir(Qt.WindowTransparentForInput).winId())
+@pytest.mark.parametrize("opcion", CAPAS)
+def test_una_capa_no_es_pantalla_completa(
+        abrir, qtbot, activa_a_pantalla_completa, monkeypatch, opcion):
+    capa = int(abrir(opcion).winId())
     monkeypatch.setattr(windows._user32, "GetForegroundWindow", lambda: capa)
     assert not hay_pantalla_completa(set())
 
 
+def test_al_cambiar_de_ventana_con_el_teclado_no_se_sabe(
+        activa_a_pantalla_completa, monkeypatch):
+    monkeypatch.setattr(windows, "_clase", lambda h: "XamlExplorerHostIslandWindow")
+    assert hay_pantalla_completa(set()) is None
+
+
+def test_el_selector_de_ventanas_no_tapa_a_las_demas():
+    assert not es_util(**UTIL | {"clase": "XamlExplorerHostIslandWindow"})
+
+
 def test_hay_pantalla_completa_responde(qapp):
-    assert isinstance(hay_pantalla_completa(set()), bool)
+    assert hay_pantalla_completa(set()) in (True, False, None)
