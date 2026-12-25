@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+.pytest_cache/
+prueba-voz/modelos/
+prueba-voz/grabaciones/
