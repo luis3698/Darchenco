@@ -5,6 +5,7 @@ vacíos (se pide su longitud, nunca su texto).
 """
 
 import ctypes
+import logging
 from ctypes import wintypes
 
 from darchenco.superficies import Rect, Ventana
@@ -18,6 +19,12 @@ _DWMWA_CLOAKED = 14  # oculta por DWM: otro escritorio virtual, app suspendida..
 _MONITOR_DEFAULTTONEAREST = 2
 _MDT_EFFECTIVE_DPI = 0
 _PPP_AL_100 = 96
+_GWL_STYLE, _GWL_EXSTYLE = -16, -20
+_WS_CAPTION = 0x00C00000  # barra de título
+_WS_EX_TRANSPARENT = 0x20  # los clics la atraviesan
+
+_registro = logging.getLogger(__name__)
+_fallo_apuntado = False
 
 
 class _MONITORINFO(ctypes.Structure):
@@ -46,6 +53,8 @@ _declarar(_user32.IsWindowVisible, wintypes.BOOL, wintypes.HWND)
 _declarar(_user32.IsIconic, wintypes.BOOL, wintypes.HWND)
 _declarar(_user32.GetWindowTextLengthW, ctypes.c_int, wintypes.HWND)
 _declarar(_user32.GetClassNameW, ctypes.c_int, wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+_declarar(_user32.IsZoomed, wintypes.BOOL, wintypes.HWND)
+_declarar(_user32.GetWindowLongW, wintypes.LONG, wintypes.HWND, ctypes.c_int)
 _declarar(_user32.GetForegroundWindow, wintypes.HWND)
 _declarar(_user32.MonitorFromWindow, wintypes.HMONITOR, wintypes.HWND, wintypes.DWORD)
 _declarar(_user32.GetMonitorInfoW, wintypes.BOOL, wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO))
@@ -56,13 +65,14 @@ _declarar(_shcore.GetDpiForMonitor, wintypes.LONG, wintypes.HMONITOR, ctypes.c_i
 
 
 def es_util(visible: bool, minimizada: bool, oculta_dwm: bool, titulo: int, clase: str,
-            rect: Rect) -> bool:
+            rect: Rect, atraviesa_clics: bool = False) -> bool:
     """Si es una ventana que se ve y en la que merece la pena fijarse.
 
-    Del título basta con saber si hay: llega su longitud.
+    Del título basta con saber si hay: llega su longitud. Las capas que dejan
+    pasar los clics (grabadoras, gráfica) no cuentan: esconderían a las demás.
     """
     return bool(
-        visible and not minimizada and not oculta_dwm and titulo
+        visible and not minimizada and not oculta_dwm and not atraviesa_clics and titulo
         and clase not in _CLASES_SIN_INTERES
         and rect.ancho >= _ANCHO_MINIMO and rect.alto >= _ALTO_MINIMO
     )
@@ -75,6 +85,17 @@ def cubre(rect: Rect, monitor: Rect, clase: str) -> bool:
         and rect.x <= monitor.x and rect.y <= monitor.y
         and rect.derecha >= monitor.derecha and rect.abajo >= monitor.abajo
     )
+
+
+def es_pantalla_completa(rect: Rect, monitor: Rect, clase: str, maximizada: bool,
+                         estilo: int, atraviesa_clics: bool) -> bool:
+    """Si la ventana activa llena la pantalla y no es una ventana normal.
+
+    Sin barra de tareas a la vista, una maximizada también tapa todo el monitor:
+    se la reconoce porque conserva su barra de título.
+    """
+    normal_maximizada = maximizada and estilo & _WS_CAPTION == _WS_CAPTION
+    return not normal_maximizada and not atraviesa_clics and cubre(rect, monitor, clase)
 
 
 def a_logico(rect: Rect, monitor: Rect, escala: float) -> Rect:
@@ -113,6 +134,10 @@ def _clase(hwnd: int) -> str | None:
     return texto.value if _user32.GetClassNameW(hwnd, texto, len(texto)) else None
 
 
+def _atraviesa_clics(hwnd: int) -> bool:
+    return bool(_user32.GetWindowLongW(hwnd, _GWL_EXSTYLE) & _WS_EX_TRANSPARENT)
+
+
 def _monitor(hwnd: int) -> tuple[Rect, float] | None:
     """El monitor de la ventana, en píxeles de la pantalla, y su escala."""
     monitor = _user32.MonitorFromWindow(hwnd, _MONITOR_DEFAULTTONEAREST)
@@ -135,8 +160,16 @@ def _leer_ventana(hwnd: int) -> Ventana | None:
         return None
     rect = a_logico(bordes, *monitor)
     util = es_util(True, bool(_user32.IsIconic(hwnd)), bool(oculta.value),
-                   _user32.GetWindowTextLengthW(hwnd), clase, rect)
+                   _user32.GetWindowTextLengthW(hwnd), clase, rect, _atraviesa_clics(hwnd))
     return Ventana(hwnd, rect) if util else None
+
+
+def _apuntar_fallo() -> None:
+    """Deja constancia del primer error inesperado; repetirlo cada 200 ms no ayuda."""
+    global _fallo_apuntado
+    if not _fallo_apuntado:
+        _fallo_apuntado = True
+        _registro.warning("No se ha podido leer una ventana; se omite.", exc_info=True)
 
 
 def listar_ventanas(excluir: set[int]) -> list[Ventana]:
@@ -149,7 +182,7 @@ def listar_ventanas(excluir: set[int]) -> list[Ventana]:
             if hwnd not in excluir and (ventana := _leer_ventana(hwnd)):
                 ventanas.append(ventana)
         except Exception:
-            pass
+            _apuntar_fallo()
         return True
 
     al_visitar = _AL_VISITAR(visitar)  # referenciada mientras Windows la llama
@@ -165,4 +198,6 @@ def hay_pantalla_completa(excluir: set[int]) -> bool:
     clase, bordes, monitor = _clase(hwnd), _bordes(hwnd), _monitor(hwnd)
     if clase is None or bordes is None or monitor is None:
         return False
-    return cubre(bordes, monitor[0], clase)
+    return es_pantalla_completa(
+        bordes, monitor[0], clase, bool(_user32.IsZoomed(hwnd)),
+        _user32.GetWindowLongW(hwnd, _GWL_STYLE), _atraviesa_clics(hwnd))
