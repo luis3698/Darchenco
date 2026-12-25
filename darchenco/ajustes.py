@@ -4,6 +4,8 @@ import json
 import logging
 import os
 import shutil
+import time
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from itertools import count
@@ -13,6 +15,8 @@ from darchenco.razas import RAZAS, raza_del_dia
 
 ARCHIVO = "ajustes.json"
 COPIA_DANADA = "ajustes.danado.json"
+# Un antivirus o una copia de seguridad pueden tener el archivo ocupado un momento.
+INTENTOS, SEGUNDOS_ENTRE_INTENTOS = 16, 0.1
 
 registro = logging.getLogger(__name__)
 
@@ -93,8 +97,12 @@ def carpeta_datos() -> Path:
     return Path(elegida) if elegida else Path(os.environ["APPDATA"]) / "Darchenco"
 
 
-def _copiar_danado(ruta: Path) -> None:
-    """Aparta una copia sin pisar las de otras veces."""
+def apartar() -> None:
+    """Copia el archivo de ajustes sin pisar las copias de otras veces.
+
+    Lanza OSError si no puede; entonces no se debe guardar encima.
+    """
+    ruta = carpeta_datos() / ARCHIVO
     copia = ruta.with_name(COPIA_DANADA)
     for numero in count(2):
         if not copia.exists():
@@ -102,23 +110,42 @@ def _copiar_danado(ruta: Path) -> None:
         copia = ruta.with_name(f"ajustes.danado-{numero}.json")
     try:
         shutil.copyfile(ruta, copia)
+    except FileNotFoundError:
+        return  # no hay nada que perder
     except OSError:
-        # Sin copia, pero el perrito arranca igual.
-        registro.warning("No se pudo copiar %s en %s", ruta, copia, exc_info=True)
+        with suppress(OSError):
+            copia.unlink(missing_ok=True)  # que no quede a medias
+        raise
+    registro.warning("Los ajustes que había se han apartado en %s", copia)
+
+
+def _leer(ruta: Path) -> str:
+    """El texto del archivo. Si está ocupado, insiste antes de lanzar OSError."""
+    for _ in range(INTENTOS - 1):
+        try:
+            # utf-8-sig: admite la marca que ponen algunos editores al principio.
+            return ruta.read_text("utf-8-sig")
+        except FileNotFoundError:
+            raise
+        except OSError:
+            time.sleep(SEGUNDOS_ENTRE_INTENTOS)
+    return ruta.read_text("utf-8-sig")
 
 
 def cargar() -> Ajustes:
-    """Lee los ajustes. Si el archivo está dañado, guarda una copia y usa los de fábrica."""
-    ruta = carpeta_datos() / ARCHIVO
+    """Lee los ajustes. Si el archivo está dañado, guarda una copia y usa los de fábrica.
+
+    Lanza OSError si no se puede leer, o si está dañado y no se puede copiar: quien
+    guarde después tiene que apartar() antes el archivo, para no perderlo.
+    """
     try:
-        # utf-8-sig: admite la marca que ponen algunos editores al principio.
-        datos = json.loads(ruta.read_text("utf-8-sig"))
+        datos = json.loads(_leer(carpeta_datos() / ARCHIVO))
     except FileNotFoundError:
         return Ajustes()
-    except (OSError, ValueError, RecursionError):  # la última, por anidado sin fin
+    except (ValueError, RecursionError):  # la última, por anidado sin fin
         datos = None
     if not isinstance(datos, dict):
-        _copiar_danado(ruta)
+        apartar()
         return Ajustes()
     return _validar(datos)
 

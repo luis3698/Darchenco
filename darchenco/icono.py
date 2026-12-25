@@ -107,11 +107,23 @@ class Icono(QSystemTrayIcon):
     def hay_bandeja(self) -> bool:
         return self.isSystemTrayAvailable()
 
-    def refrescar(self, se_ve: bool, ocultable: bool, no_molestar: bool, duerme: bool) -> None:
-        """Ajusta los textos a lo que pasa ahora. Lo que no serviría queda apagado."""
+    def refrescar(self, se_ve: bool, volvera: bool, pantalla_completa: bool, ocultable: bool,
+                  no_molestar: bool, duerme: bool) -> None:
+        """Ajusta los textos a lo que pasa ahora. Lo que no serviría queda apagado.
+
+        `volvera` es si solo lo esconde la pantalla completa, y no quien lo usa.
+        """
         self._se_ve = se_ve
-        self.ver.setText("Ocultar a Darchenco" if se_ve else "Mostrar a Darchenco")
-        self.ver.setEnabled(ocultable)
+        if se_ve:
+            texto = "Ocultar a Darchenco"
+        elif volvera:
+            texto = "Volverá al salir de la pantalla completa"
+        elif pantalla_completa:
+            texto = "Mostrar al salir de la pantalla completa"
+        else:
+            texto = "Mostrar a Darchenco"
+        self.ver.setText(texto)
+        self.ver.setEnabled(ocultable and not volvera)
         self.no_molestar.setChecked(no_molestar)
         self.no_molestar.setEnabled(ocultable)
         self.dormir.setText("Despertar" if duerme else "Dormir")

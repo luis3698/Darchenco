@@ -1,7 +1,9 @@
+import inspect
 import logging
 import os
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from datetime import date
 from uuid import uuid4
@@ -324,7 +326,24 @@ def test_arranca_con_un_color_sin_dibujos(dos_perros, arrancar):
     assert not a.icono.icon().isNull()
     a.abrir_ajustes()
     assert a.panel.colores["naranja"].isChecked()
-    assert a.ajustes == Ajustes(tamano=2)
+    # El suyo sigue siendo el elegido, aunque cambie otras cosas.
+    a.panel.velocidad.setValue(150)
+    a.cerrar()
+    assert cargar() == Ajustes(color="sin_dibujos", tamano=2, velocidad=150)
+
+
+def test_con_su_perro_sin_dibujos_se_puede_elegir_otro_color(
+        dos_perros, arrancar, monkeypatch):
+    monkeypatch.setitem(
+        DOS_PERROS, "pug", Raza("pug", "Pug", {"sin_dibujos": "Azul"}, 1.0, 1.0, 1.0))
+    a = arrancar(Ajustes(raza="pug", color="sin_dibujos"))
+    a.abrir_ajustes()
+    intentos = len(a.ventana.perros)
+    a.panel.velocidad.setValue(150)
+    assert len(a.ventana.perros) == intentos  # no se reintenta a cada cambio
+    a.panel.colores["crema"].click()
+    assert a.ventana.perro == ("shiba", "crema")
+    assert (cargar().raza, cargar().color) == ("shiba", "crema")
 
 
 def test_la_sorpresa_sin_dibujos_no_se_reintenta_cada_segundo(
@@ -480,6 +499,51 @@ def test_si_no_se_puede_guardar_se_avisa_y_se_reintenta(
     assert not ajustes_abiertos.aviso.isVisible()
 
 
+@pytest.fixture
+def ilegibles(monkeypatch):
+    """Unos ajustes guardados que no se dejan leer ni copiar hasta que se diga."""
+    guardar_de_verdad, estado = app.apartar, {"copiable": False}
+
+    def cargar_falla():
+        raise PermissionError("en uso")
+
+    def apartar():
+        if not estado["copiable"]:
+            raise PermissionError("en uso")
+        guardar_de_verdad()
+
+    monkeypatch.setattr(app, "cargar", cargar_falla)
+    monkeypatch.setattr(app, "apartar", apartar)
+    return estado
+
+
+SUYOS = Ajustes(tamano=2, nombres={"shiba": "Canela"})
+
+
+def test_unos_ajustes_que_no_se_leen_no_se_pierden_al_salir(arrancar, ilegibles, caplog):
+    a = arrancar(SUYOS)
+    assert a.ajustes == Ajustes() and "ajustes" in caplog.text
+    a.abrir_ajustes()
+    a.cada_segundo()
+    a.cerrar()
+    assert cargar() == SUYOS
+
+
+def test_si_no_se_leyeron_se_apartan_antes_de_guardar(arrancar, ilegibles, tmp_path):
+    a = arrancar(SUYOS)
+    a.abrir_ajustes()
+    a.panel.velocidad.setValue(150)
+    assert cargar() == SUYOS  # sin copia no se pisan...
+    assert a.panel.aviso.isVisible()  # ...y se dice
+    ilegibles["copiable"] = True
+    a.cada_segundo()
+    assert cargar() == Ajustes(velocidad=150)
+    assert not a.panel.aviso.isVisible()
+    a.panel.velocidad.setValue(160)
+    [copia] = tmp_path.glob("ajustes.danado*.json")
+    assert '"Canela"' in copia.read_text("utf-8")
+
+
 # Esconderse
 
 
@@ -557,13 +621,43 @@ def test_el_menu_dice_lo_que_se_ve_en_pantalla_completa(darchenco, mundo):
     mundo.pantalla_completa = True
     darchenco.cada_segundo()
     i = abrir_menu(darchenco)
-    assert i.ver.text() == "Mostrar a Darchenco"
+    assert i.ver.text() == "Volverá al salir de la pantalla completa"
+    assert not i.ver.isEnabled()
     assert not i.animaciones.isEnabled() and not i.dormir.isEnabled()
     # Con el menú abierto deja de haber pantalla completa y vuelve él solo.
     mundo.pantalla_completa = False
     darchenco.cada_segundo()
     i.ver.trigger()
-    assert darchenco.ventana.isVisible()  # hace lo que ponía
+    assert darchenco.ventana.isVisible()
+    abrir_menu(darchenco)
+    assert i.ver.isEnabled() and i.ver.text() == "Ocultar a Darchenco"
+
+
+@pytest.mark.parametrize("esconder", [
+    lambda a: a.ocultar(), lambda a: a.poner_no_molestar(True)])
+def test_oculto_a_mano_en_pantalla_completa_se_puede_pedir_que_vuelva(
+        darchenco, mundo, esconder):
+    esconder(darchenco)
+    mundo.pantalla_completa = True
+    darchenco.cada_segundo()
+    i = abrir_menu(darchenco)
+    assert i.ver.text() == "Mostrar al salir de la pantalla completa" and i.ver.isEnabled()
+    i.ver.trigger()
+    assert not darchenco.ventana.isVisible()
+    abrir_menu(darchenco)
+    assert i.ver.text() == "Volverá al salir de la pantalla completa"
+    mundo.pantalla_completa = False
+    darchenco.cada_segundo()
+    assert darchenco.ventana.isVisible()
+
+
+@pytest.mark.parametrize("completa", [True, False])
+def test_mientras_se_cambia_de_ventana_sigue_como_estaba(darchenco, mundo, completa):
+    mundo.pantalla_completa = completa
+    darchenco.cada_segundo()
+    mundo.pantalla_completa = None  # Alt+Tab: Windows no lo sabe
+    darchenco.cada_segundo()
+    assert darchenco.ventana.isVisible() is not completa
 
 
 @pytest.mark.parametrize("vuelve_entre_medias", [False, True])
@@ -603,6 +697,21 @@ def test_ritmo_segun_lo_que_hace(darchenco, mundo):
     assert intervalo() == 250
     darchenco.mascota.mostrar(Estado.CAMINAR)
     assert intervalo() == 33
+
+
+def test_ensenar_durmiendo_dura_lo_mismo_que_los_demas(darchenco, mundo):
+    darchenco.icono.animaciones.actions()[list(Estado).index(Estado.DORMIR)].trigger()
+    desde = mundo.ahora
+    while darchenco.mascota.estado == Estado.DORMIR:
+        mundo.ahora += darchenco.temporizador.interval() / 1000
+        darchenco.paso()
+    assert 2.9 <= mundo.ahora - desde <= 3.2
+
+
+def test_el_reloj_de_fabrica_es_el_preciso(qapp):
+    # monotonic avanza a saltos de 15 ms en Windows y el paso saldría desigual.
+    for clase in (app.Aplicacion, VentanaPerrito):
+        assert inspect.signature(clase).parameters["reloj"].default is time.perf_counter
 
 
 def test_si_se_cierra_su_ventana_dormido_cae_a_30_pasos(darchenco, mundo):
@@ -742,7 +851,7 @@ def test_salir_para_guarda_y_quita_el_icono(darchenco, monkeypatch, tmp_path, qt
     assert darchenco.qt.exec() == 0
     assert not darchenco.temporizador.isActive() and not darchenco.segundero.isActive()
     assert visto == [False]
-    assert (tmp_path / "ajustes.json").exists()
+    assert not (tmp_path / "ajustes.json").exists()  # no cambió nada que guardar
     assert not darchenco.ventana.isVisible() and not darchenco.servidor.isListening()
 
 
@@ -762,6 +871,47 @@ def test_salir_con_algo_a_medio_escribir_lo_guarda_y_no_reaparece(
     darchenco.mostrar()
     darchenco.aplicar(replace(darchenco.ajustes, tamano=2))
     assert not darchenco.ventana.isVisible() and not darchenco.temporizador.isActive()
+
+
+SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+PULSAR_CTRL_C = """
+import ctypes, sys, time
+k = ctypes.WinDLL("kernel32", use_last_error=True)
+k.FreeConsole()
+assert k.AttachConsole(int(sys.argv[1])), ctypes.get_last_error()
+k.SetConsoleCtrlHandler(None, True)  # a esta no le afecta
+assert k.GenerateConsoleCtrlEvent(0, 0), ctypes.get_last_error()
+time.sleep(0.2)
+"""
+
+
+def test_ctrl_c_cierra_como_salir(tmp_path):
+    # En su propia consola, invisible: la señal no llega a nadie más.
+    codigo = f"""
+import ctypes, sys
+from PySide6.QtCore import QTimer
+from darchenco import app
+ctypes.WinDLL("kernel32").SetConsoleCtrlHandler(None, False)
+app.nombre_servidor = lambda: "darchenco-{uuid4()}"
+a = app.Aplicacion(sys.argv)
+QTimer.singleShot(300, lambda: print("listo", flush=True))
+codigo = a.iniciar()
+print("cerrada", a._cerrada, a.temporizador.isActive(), flush=True)
+sys.exit(codigo)
+"""
+    entorno = os.environ | {"QT_QPA_PLATFORM": "offscreen", "DARCHENCO_DATOS": str(tmp_path)}
+    otra = subprocess.Popen(
+        [sys.executable, "-c", codigo], env=entorno, text=True, creationflags=SIN_VENTANA,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        assert otra.stdout.readline().strip() == "listo"
+        subprocess.run([sys.executable, "-c", PULSAR_CTRL_C, str(otra.pid)], check=True,
+                       timeout=20, creationflags=SIN_VENTANA)
+        salida, errores = otra.communicate(timeout=5)
+    finally:
+        otra.kill()
+    assert (salida.strip(), otra.returncode) == ("cerrada True False", 0)
+    assert "Traceback" not in errores and "KeyboardInterrupt" not in errores
 
 
 def test_el_registro_va_a_la_carpeta_y_no_crece_sin_fin(darchenco, tmp_path):

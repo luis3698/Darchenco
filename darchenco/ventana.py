@@ -91,7 +91,7 @@ def _redondear(valor: float) -> int:
 class VentanaPerrito(QWidget):
     menu_pedido = Signal(QPoint)  # dónde abrirlo, en la pantalla
 
-    def __init__(self, mascota: Mascota, reloj: Callable[[], float] = time.monotonic):
+    def __init__(self, mascota: Mascota, reloj: Callable[[], float] = time.perf_counter):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
                          | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)

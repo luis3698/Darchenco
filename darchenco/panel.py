@@ -418,7 +418,7 @@ class Panel(QWidget):
             boton.setIcon(cara(raza.id, color, 24))
             boton.setIconSize(QSize(24, 24))
             boton.toggled.connect(
-                lambda puesto, c=color: self._cambiar(color=c) if puesto else None)
+                lambda puesto, c=color: self._cambiar(raza=raza.id, color=c) if puesto else None)
             self._fila_colores.layout().addWidget(boton)
             self.colores[color] = boton
         # Con el tabulador, después de la galería y antes del nombre.

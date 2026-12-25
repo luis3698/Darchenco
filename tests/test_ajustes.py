@@ -2,9 +2,11 @@ import json
 import logging
 import os
 from datetime import date
+from pathlib import Path
 
 import pytest
 
+from darchenco import ajustes as modulo
 from darchenco.ajustes import Ajustes, carpeta_datos, cargar, guardar, perro_actual
 from darchenco.razas import RAZAS, Raza, raza_del_dia
 
@@ -59,10 +61,47 @@ def test_archivo_que_no_es_utf8_guarda_copia(datos):
     assert (datos / "ajustes.danado.json").read_bytes() == crudo
 
 
-def test_archivo_ilegible_usa_fabrica(datos):
-    # Una carpeta con ese nombre: ni se puede leer ni se puede copiar.
-    (datos / "ajustes.json").mkdir()
-    assert cargar() == Ajustes()
+@pytest.fixture
+def esperas(monkeypatch):
+    """Lo que se esperaría entre intentos, sin esperarlo."""
+    dormidas = []
+    monkeypatch.setattr(modulo.time, "sleep", dormidas.append)
+    return dormidas
+
+
+def ocupado(monkeypatch, veces):
+    """El archivo no se deja leer esas veces, como cuando lo mira el antivirus."""
+    leer = Path.read_text
+    quedan = [veces]
+
+    def leer_si_se_puede(ruta, *args):
+        if ruta.name == "ajustes.json" and quedan[0]:
+            quedan[0] -= 1
+            raise PermissionError("en uso")
+        return leer(ruta, *args)
+
+    monkeypatch.setattr(Path, "read_text", leer_si_se_puede)
+
+
+def test_si_esta_ocupado_un_momento_se_reintenta(monkeypatch, esperas):
+    guardar(Ajustes(tamano=2))
+    ocupado(monkeypatch, 5)
+    assert cargar() == Ajustes(tamano=2)
+    assert 0 < sum(esperas) < 1
+
+
+def test_si_sigue_ocupado_se_dice_y_no_se_toca(datos, monkeypatch, esperas):
+    guardar(Ajustes(tamano=2))
+    ocupado(monkeypatch, 10_000)
+    with pytest.raises(OSError):
+        cargar()
+    assert 1 <= sum(esperas) <= 2
+    assert [p.name for p in datos.iterdir()] == ["ajustes.json"]
+
+
+def test_sin_archivo_no_se_espera(esperas):
+    cargar()
+    assert esperas == []
 
 
 def test_json_demasiado_anidado_cuenta_como_danado(datos):
@@ -80,13 +119,39 @@ def test_cada_archivo_danado_tiene_su_copia(datos):
     assert [(datos / c).read_text("utf-8") for c in copias] == ["{uno", "{dos", "{tres"]
 
 
-def test_si_no_se_puede_copiar_queda_anotado(datos, caplog):
-    (datos / "ajustes.json").mkdir()
+@pytest.mark.parametrize("falla", ["copiar", "mirar"])
+def test_si_no_se_puede_apartar_el_danado_se_dice(datos, monkeypatch, falla):
+    (datos / "ajustes.json").write_text("{roto", "utf-8")
+
+    def fallar(origen, *_):
+        raise OSError("disco lleno")
+
+    def a_medias(origen, destino):
+        destino.write_text("{r", "utf-8")
+        fallar(origen)
+
+    if falla == "copiar":
+        monkeypatch.setattr(modulo.shutil, "copyfile", a_medias)
+    else:
+        monkeypatch.setattr(Path, "exists", fallar)
+    with pytest.raises(OSError):
+        cargar()
+    monkeypatch.undo()
+    # Ni se pierde el original ni queda una copia a medias.
+    assert [(p.name, p.read_text("utf-8")) for p in datos.iterdir()] == [
+        ("ajustes.json", "{roto")]
+
+
+def test_al_apartar_queda_anotado_donde(datos, caplog):
+    (datos / "ajustes.json").write_text("{roto", "utf-8")
     with caplog.at_level(logging.WARNING):
-        assert cargar() == Ajustes()
-    [aviso] = caplog.records
-    assert aviso.levelno == logging.WARNING
-    assert "ajustes.json" in aviso.getMessage()
+        cargar()
+    assert "ajustes.danado.json" in caplog.text
+
+
+def test_apartar_sin_archivo_no_hace_nada(datos):
+    modulo.apartar()
+    assert list(datos.iterdir()) == []
 
 
 def test_acepta_archivo_con_marca_bom(datos):
