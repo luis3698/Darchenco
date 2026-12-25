@@ -1,9 +1,6 @@
 """Salchicha: cuerpo largo y bajo, patas muy cortas, hocico fino y orejas largas caídas."""
 
-from darchenco.dibujos.piezas import Cabeza, Cuerpo, Pata, Piezas, Postura, cadena
-
-COMUNES = {"p": "#ee6a78", "t": "#136a78", "T": "#2cc4b4", "Y": "#ffd23e", "G": "#a8e4f0",
-           "d": "#fffbea"}
+from darchenco.dibujos.piezas import COMUNES, Cabeza, Cuerpo, Pata, Piezas, Postura, cadena
 
 PERRO = Piezas(
     colores={
@@ -12,20 +9,23 @@ PERRO = Piezas(
             "1": "#74262a", "2": "#9c3a2a", "3": "#c25a30", "4": "#e08848", "5": "#f8bf80",
             "6": "#9c3a2a", "7": "#c25a30", "8": "#d2713c", "9": "#e08848", "0": "#f8bf80",
             "C": "#e08848",
+            "m": "#c25a30", "n": "#e08848", "o": "#f0a864", "q": "#f8bf80", "r": "#f8bf80",
         },
         "negro_y_fuego": COMUNES | {
             "k": "#130f1e", "K": "#1f1b2e", "L": "#eea654", "C": "#eea654", "P": "#d27a36",
             "1": "#1f1b2e", "2": "#2e2c44", "3": "#3f415c", "4": "#5a607e", "5": "#8a96b0",
             "6": "#84402a", "7": "#ac582c", "8": "#d27a36", "9": "#eea654", "0": "#eea654",
+            "m": "#84402a", "n": "#ac582c", "o": "#d27a36", "q": "#eea654", "r": "#eea654",
         },
         "chocolate": COMUNES | {
             "k": "#1e0f16", "K": "#38201f", "L": "#f2b464", "C": "#f2b464", "P": "#d8863e",
             "1": "#38201f", "2": "#54302a", "3": "#744638", "4": "#97634c", "5": "#c4947a",
             "6": "#9a4c2a", "7": "#ba662e", "8": "#d8863e", "9": "#f2b464", "0": "#f2b464",
+            "m": "#9a4c2a", "n": "#ba662e", "o": "#d8863e", "q": "#f2b464", "r": "#f2b464",
         },
     },
-    pelajes={"base": "12345", "fuego": "67890"},
-    pelajes_lejanos={"base": "11122", "fuego": "66778"},
+    pelajes={"base": "12345", "fuego": "67890", "patas": "mnoqr"},
+    pelajes_lejanos={"base": "11122", "fuego": "66778", "patas": "mmnno"},
     cabeza=Cabeza(
         ancho=25, alto=22,
         cuerpo=Cuerpo(
@@ -54,11 +54,11 @@ PERRO = Piezas(
         eje=(9, 11), collar=(9, 17, 7, 5)),
     cola=Cuerpo(formas=cadena((0, 0, 1.9), (-1.2, -5, 1.6), (-2.6, -10, 1.1))),
     delantera=Pata(radios=(3.4, 2.6, 2.2, 2), huesos=(3.6, 3.2), tobillo=(-0.3, -1.8), codo=1,
-                   manchas=(("pie", "fuego", (0, 0, 4, 4)),)),
+                   manchas=(("pie", "patas", (0, 0, 4, 4)),)),
     trasera=Pata(radios=(4.4, 3, 2.1, 2), huesos=(3.6, 3.4), tobillo=(-1.2, -2.2), codo=-1,
-                 manchas=(("pie", "fuego", (0, 0, 4, 4)),)),
+                 manchas=(("pie", "patas", (0, 0, 4, 4)),)),
     alcance=0.5,
-    borde_claro="345890",
+    borde_claro="345890oqr",
     posturas={
         "de_pie": Postura(
             tronco=Cuerpo(

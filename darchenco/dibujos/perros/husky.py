@@ -1,23 +1,22 @@
 """Husky siberiano: orejas altas, antifaz con cejas claras, ojos azules y cola de plumero."""
 
-from darchenco.dibujos.piezas import Cabeza, Cuerpo, Pata, Piezas, Postura, cadena
+from darchenco.dibujos.piezas import COMUNES, Cabeza, Cuerpo, Pata, Piezas, Postura, cadena
 
-COMUNES = {"p": "#ee6a78", "t": "#136a78", "T": "#2cc4b4", "Y": "#ffd23e", "G": "#a8e4f0",
-           "d": "#ffffff", "I": "#4cb4f4"}
+COMUNES_HUSKY = COMUNES | {"d": "#ffffff", "I": "#4cb4f4"}
 
 PERRO = Piezas(
     colores={
-        "gris": COMUNES | {
+        "gris": COMUNES_HUSKY | {
             "k": "#171626", "K": "#282a42",
             "1": "#343a56", "2": "#48526e", "3": "#606e8a", "4": "#8090aa", "5": "#a8b8cc",
             "a": "#a8b8cc", "b": "#ccd8e6", "c": "#ecf2f8",
         },
-        "negro": COMUNES | {
+        "negro": COMUNES_HUSKY | {
             "k": "#110f1c", "K": "#1f1c2e",
             "1": "#1f1c2e", "2": "#2e2e44", "3": "#42465e", "4": "#606a84", "5": "#94a2ba",
             "a": "#94a2ba", "b": "#c4d0e0", "c": "#ecf2f8",
         },
-        "rojizo": COMUNES | {
+        "rojizo": COMUNES_HUSKY | {
             "k": "#2a1220", "K": "#5e2a2e",
             "1": "#5e2a2e", "2": "#884638", "3": "#ac6848", "4": "#cc8e66", "5": "#e8bc98",
             "a": "#b49a96", "b": "#e2d0c8", "c": "#faf2ea",
@@ -55,7 +54,10 @@ PERRO = Piezas(
         },
         orejas_delante=False,
         ojos=((10, 10), (17, 10)), cejas=(), nariz=(23, 15), boca=(20, 18), rubor=(),
-        eje=(11, 14), collar=(12, 21.5, 9.4, 5.8)),
+        eje=(11, 14), collar=(12, 21.5, 9.4, 5.8),
+        rasgos={  # más altos que los comunes, para que la cola no tape el lejano
+            ("ojos", "dormidos"): ([".....", ".....", "L...L", ".LLL."],
+                                   ["....", "....", "L..L", ".LL."])}),
     # Plumero: sube por detrás y cae hacia delante sobre el lomo.
     cola=Cuerpo(formas=cadena((1, 1, 2.8), (-2.4, -3.4, 3.8), (-3.2, -7, 4.3), (-0.4, -10, 4.2),
                               (4, -9.6, 3), (7, -6.4, 1.2)),

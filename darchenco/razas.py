@@ -16,19 +16,28 @@ class Raza:
     sueno: float  # lo dormilón que es: con un valor más alto se duerme antes
 
 
+# Los comentarios guardan el sitio de las razas que faltan.
 RAZAS: dict[str, Raza] = {
     raza.id: raza
     for raza in (
         Raza("shiba", "Shiba",
              {"naranja": "Naranja", "negro_y_fuego": "Negro y fuego", "crema": "Crema"},
              paseo=1.0, velocidad=1.0, sueno=1.0),
+        # chihuahua
         Raza("salchicha", "Salchicha",
              {"rojizo": "Rojizo", "negro_y_fuego": "Negro y fuego", "chocolate": "Chocolate"},
              paseo=0.9, velocidad=0.8, sueno=1.2),
         Raza("pug", "Pug", {"arena": "Arena", "negro": "Negro"},
              paseo=0.6, velocidad=0.7, sueno=2.0),
+        # corgi
+        # golden
         Raza("husky", "Husky siberiano", {"gris": "Gris", "negro": "Negro", "rojizo": "Rojizo"},
              paseo=1.8, velocidad=1.4, sueno=0.6),
+        # labrador
+        # pastor_aleman
+        # rottweiler
+        # dalmata
+        # ganadero
     )
 }
 

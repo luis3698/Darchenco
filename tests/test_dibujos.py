@@ -9,7 +9,7 @@ from PIL import Image, ImageChops
 from darchenco.dibujos import generar, muestra
 from darchenco.dibujos.generar import Perro, dibujar_colores, en_fila
 from darchenco.dibujos.perros.shiba import PERRO as SHIBA
-from darchenco.dibujos.piezas import PIEZAS, Cuerpo, cadena
+from darchenco.dibujos.piezas import PIEZAS, SUPLENTES, Cuerpo, cadena
 from darchenco.estados import Estado
 from darchenco.razas import RAZAS
 
@@ -126,6 +126,52 @@ def test_silueta_propia(una, otra):
 
     distintos = ImageChops.difference(silueta(una), silueta(otra)).histogram()[255]
     assert distintos >= 60
+
+
+def test_con_raza_solo_se_escribe_esa(tmp_path):
+    generar.main(["--raza", "pug"], tmp_path)
+    assert {r.relative_to(tmp_path).parts[0] for r in tmp_path.rglob("*")} == {"pug"}
+    escritos = {r.relative_to(tmp_path) for r in tmp_path.rglob("*") if r.is_file()}
+    assert escritos == {r.relative_to(D) for r in (D / "pug").rglob("*") if r.is_file()}
+
+
+def ojos_cerrados(cuadro):
+    """Los píxeles de cada ojo cerrado que asoma, juntos los que se tocan."""
+    faltan, ojos = {p for p, letra in cuadro.items() if letra == "L"}, []
+    while faltan:
+        ojo, nuevos = set(), {faltan.pop()}
+        while nuevos:
+            ojo |= nuevos
+            nuevos = {p for p in faltan for x, y in nuevos
+                      if abs(p[0] - x) <= 1 and abs(p[1] - y) <= 1}
+            faltan -= nuevos
+        ojos.append(ojo)
+    return ojos
+
+
+def brillo(color):
+    r, g, b = bytes.fromhex(color[1:])
+    return 0.3 * r + 0.59 * g + 0.11 * b
+
+
+@pytest.mark.parametrize("raza", list(PIEZAS))
+def test_dormido_se_ven_los_ojos_cerrados(raza):
+    piezas = PIEZAS[raza]
+    comunes = {clave: rasgo for clave, rasgo in piezas.cabeza.rasgos.items()
+               if clave != ("ojos", "dormidos")}
+    con_los_dos = replace(piezas, cabeza=replace(piezas.cabeza, rasgos=comunes))
+    for cuadro, otro in zip(generar.dormir(Perro(piezas)), generar.dormir(Perro(con_los_dos))):
+        ojos = ojos_cerrados(cuadro)
+        # Solo puede faltar un ojo si la cola o el cuerpo lo taparían, al menos en parte.
+        tapado = sum(map(len, ojos_cerrados(otro))) < 9
+        assert len(ojos) == 2 or (len(ojos) == 1 and tapado)
+        for color, parcial in piezas.colores.items():
+            paleta = {letra: parcial[otra] for letra, otra in SUPLENTES.items()
+                      if otra in parcial} | parcial
+            for ojo in ojos:
+                alrededor = [abs(brillo(paleta[cuadro[p]]) - brillo(paleta["L"]))
+                             for x, y in ojo for p in ((x, y - 1), (x, y + 1)) if p not in ojo]
+                assert sum(alrededor) / len(alrededor) >= 50, (color, sorted(ojo))
 
 
 def test_muestra_sin_extension_y_en_carpeta_nueva(tmp_path):
@@ -306,6 +352,11 @@ def test_alcance_fuera_de_medida_da_error_claro(alcance):
 @pytest.mark.parametrize("primero", ["piezas", "perros.shiba"])
 def test_se_puede_cargar_primero_cualquiera(primero):
     subprocess.run([sys.executable, "-c", f"import darchenco.dibujos.{primero}"], check=True)
+
+
+def test_rasgo_desconocido_da_error_claro():
+    with pytest.raises(ValueError, match="rasgos desconocidos.*dormido"):
+        replace(SHIBA.cabeza, rasgos={("ojos", "dormido"): (["L"], ["L"])})
 
 
 def test_cara_fuera_de_la_cabeza_da_error_claro():

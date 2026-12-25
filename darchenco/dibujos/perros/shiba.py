@@ -68,7 +68,9 @@ PERRO = Piezas(
         },
         orejas_delante=False,
         ojos=((10, 10), (17, 10)), cejas=((11, 7), (17, 7)), nariz=(22, 15), boca=(20, 18),
-        rubor=((6, 17),), eje=(11, 14), collar=(12, 21, 9, 5.6)),
+        rubor=((6, 17),), eje=(11, 14), collar=(12, 21, 9, 5.6),
+        rasgos={  # dormido, la cola le tapa el ojo lejano
+            ("ojos", "dormidos"): ([".....", ".....", ".....", "L...L", ".LLL."], ["...."])}),
     # Rosca: sube por detrás, pasa por encima y la punta se mete hacia dentro.
     cola=Cuerpo(formas=((-1, -6.5, 7.2, 7),),
                 manchas=(("claro", (0.2, -5.4, 5.2, 5.4)),),

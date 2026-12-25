@@ -1,10 +1,6 @@
 """Pug: cuadrado y macizo, cabeza redonda, cara plana y negra con arrugas y cola en caracol."""
 
-from darchenco.dibujos.piezas import Cabeza, Cuerpo, Pata, Piezas, Postura, espiral
-
-COMUNES = {"p": "#ee6a78", "t": "#136a78", "T": "#2cc4b4", "Y": "#ffd23e", "G": "#a8e4f0",
-           "d": "#fffbea"}
-
+from darchenco.dibujos.piezas import COMUNES, Cabeza, Cuerpo, Pata, Piezas, Postura, espiral
 
 def caracol(x, y):
     """La cola, muy pegada al lomo, con el centro en ese punto."""
@@ -56,6 +52,9 @@ PERRO = Piezas(
         rasgos={
             ("ojos", "abiertos"): ([".kkkk.", "kddIIk", "kddkIk", "kIkkIk", "kIIIdk", ".kkkk."],
                                    [".kkk.", "kddIk", "kddkk", "kIkkk", "kIIdk", ".kkk."]),
+            # Más altos que los comunes, para que no caigan en el antifaz.
+            ("ojos", "dormidos"): ([".....", "L...L", ".LLL."], ["L..L", ".LL."]),
+            "nariz_dormida": ["kkkk", "kkkk", ".kk."],  # sin brillo, que parecería un ojo abierto
             ("boca", "cerrada"): ["...M...", ".MMMMM.", "M.....M"],
         }),
     cola=caracol(0, -4),
@@ -65,13 +64,14 @@ PERRO = Piezas(
                  manchas=()),
     alcance=0.5,
     borde_claro="345890",
+    borde_patas="K",
     posturas={
         "de_pie": Postura(
             tronco=Cuerpo(formas=((13, 30, 7.4, 27, 30, 7.8), (28, 27, 7, 29, 31.5, 7.4)),
                           mechones=((17, 28), (21, 33))),
-            cabeza=(20, 5), cola=(10, 24), vuelta=1,
-            patas={"trasera": (12.5, 34, 11), "delantera": (27, 35, 26.5),
-                   "trasera_lejana": (16, 35, 18), "delantera_lejana": (31, 35, 33)}),
+            cabeza=(20, 5), cola=(10, 24), vuelta=1, borde_panza="1",
+            patas={"trasera": (12.5, 34, 10), "delantera": (27, 35, 26),
+                   "trasera_lejana": (17, 35, 19), "delantera_lejana": (32, 35, 35)}),
         "aire": Postura(
             tronco=Cuerpo(formas=((13, 29, 7.2, 27, 28, 7.6), (28, 27, 7, 29, 29, 7)),
                           mechones=((17, 26),)),
@@ -84,20 +84,20 @@ PERRO = Piezas(
             cabeza=(21, 16), cola=(8, 38),
             patas={"trasera": (8, 32.5), "delantera": (17.5, 32),
                    "trasera_lejana": (12.5, 30.5), "delantera_lejana": (21, 30.5)},
-            eje=(20, 34)),
+            eje=(20, 34), alcance=0.8, grosor=0.65),
         "ovillo": Postura(
             tronco=Cuerpo(formas=((23, 38, 18, 9.4), (13, 39, 9.5, 8)),
                           mechones=((16, 32), (13, 38))),
             cabeza=(17, 23), patas={}, nuca=(5, -4, -5),
             rabo=caracol(8, 35)),
         "en_vilo": Postura(
-            tronco=Cuerpo(formas=((20, 20, 6.6, 19.5, 28, 7.2), (19.5, 28, 7.2, 19.5, 34, 6.8)),
-                          mechones=((15, 30),)),
+            tronco=Cuerpo(formas=((19.5, 20, 6, 18.5, 27, 6.4), (18.5, 27, 6.4, 18.5, 32, 6)),
+                          mechones=((14, 29),)),
             cabeza=(9, 2),
-            patas={"trasera": (18, 35.5, 0, 6.6), "delantera": (22, 25, 4, 8),
-                   "trasera_lejana": (22, 35.5, 3.4, 5.6), "delantera_lejana": (25, 25, 6, 6.5)},
-            eje=(22, 4),
-            rabo=caracol(11, 34)),
+            patas={"trasera": (16.5, 33, -0.5, 9), "delantera": (21, 25, 8, 6),
+                   "trasera_lejana": (21, 33, 5.5, 7.5), "delantera_lejana": (23, 23, 9, 2.5)},
+            eje=(22, 4), grosor=0.65, patas_bordeadas=("delantera",),
+            rabo=caracol(11, 33)),
         "sentado": Postura(
             tronco=Cuerpo(formas=((16, 38.5, 8.4, 7.8), (18, 36, 7.4, 27, 30, 7.4),
                                   (27, 30, 7.4, 28, 34, 6.8)),
