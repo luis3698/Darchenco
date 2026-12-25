@@ -13,7 +13,7 @@ class Raza:
     # El carácter multiplica los ajustes elegidos.
     paseo: float  # cuánto pasea
     velocidad: float  # lo rápido que anda
-    sueno: float  # cuánto tarda en dormirse
+    sueno: float  # lo dormilón que es: con un valor más alto se duerme antes
 
 
 RAZAS: dict[str, Raza] = {

@@ -91,25 +91,15 @@ def plano(letra, puntos, sitio):
     return {p: letra for p in _pixeles([puntos], sitio) if en_poligono(puntos, *sitio.original(*p))}
 
 
-def mover(forma, dx, dy):
-    """La misma forma en otro sitio."""
-    if isinstance(forma[0], tuple):
-        return tuple((x + dx, y + dy) for x, y in forma)
-    if len(forma) == 4:
-        return forma[0] + dx, forma[1] + dy, *forma[2:]
-    x1, y1, r1, x2, y2, r2 = forma
-    return x1 + dx, y1 + dy, r1, x2 + dx, y2 + dy, r2
-
-
 def volumen(formas, pelajes, sitio=Sitio(), manchas=(), mechones=(), surcos=(), suave=3,
-            capa=(), sitio_capa=Sitio()):
+            capas=()):
     """Une las formas en un solo cuerpo y lo pinta con luz.
 
     `pelajes` da los cinco tonos, de sombra a luz, de cada clase de pelo; todo es "base" salvo lo
     que tapen las `manchas` (pelo, forma). Los `mechones` son puntos donde el pelo hace sombra y
     brillo, y los `surcos`, líneas de puntos con el borde interior. `suave` funde las formas
-    entre sí; las grandes llevan además un tramado que redondea el paso de un tono a otro. `capa`
-    son manchas de otra pieza, colocada en `sitio_capa`, que siguen por encima de esta.
+    entre sí; las grandes llevan además un tramado que redondea el paso de un tono a otro. `capas`
+    son más manchas, cada una con su propio sitio: (pelo, forma, sitio).
     """
     alturas = {}
     for p in _pixeles(formas, sitio):
@@ -140,10 +130,9 @@ def volumen(formas, pelajes, sitio=Sitio(), manchas=(), mechones=(), surcos=(), 
     dibujo = {}
     for p, tono in tonos.items():
         pelo = "base"
-        for grupo, lugar in ((manchas, sitio), (capa, sitio_capa)):
-            for clase, forma in grupo:
-                if contiene(forma, *lugar.original(*p)):
-                    pelo = clase
+        for clase, forma, lugar in (*((*mancha, sitio) for mancha in manchas), *capas):
+            if contiene(forma, *lugar.original(*p)):
+                pelo = clase
         dibujo[p] = pelajes[pelo][tono]
     for surco in surcos:
         for (x1, y1), (x2, y2) in zip(surco, surco[1:]):
@@ -192,8 +181,8 @@ def poner(cuadro, pieza, borde, desde=-99):
     cuadro.update(pieza)
 
 
-def contorno(cuadro, claros):
-    """Borde de la silueta: casi negro, y del tono que diga `claros` donde le da la luz."""
+def contorno(cuadro, claros, borde="k"):
+    """Borde de la silueta: del color `borde`, y del que diga `claros` donde le da la luz."""
     cuadro, vecinas = dict(cuadro), {}
     for (x, y), letra in cuadro.items():
         for a, b in VECINOS:
@@ -202,6 +191,6 @@ def contorno(cuadro, claros):
                 vecinas.setdefault(p, []).append((a, b, letra))
     for p, lados in vecinas.items():
         luz = all(a <= 0 and b <= 0 for a, b, _ in lados)
-        tonos = {claros.get(letra, "k") for *_, letra in lados}
-        cuadro[p] = tonos.pop() if luz and len(tonos) == 1 else "k"
+        tonos = {claros.get(letra, borde) for *_, letra in lados}
+        cuadro[p] = tonos.pop() if luz and len(tonos) == 1 else borde
     return cuadro

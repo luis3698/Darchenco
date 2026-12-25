@@ -1,12 +1,17 @@
 import json
+import subprocess
+import sys
 from dataclasses import replace
+from itertools import combinations
 from pathlib import Path
 import pytest
 from PIL import Image, ImageChops
 from darchenco.dibujos import generar, muestra
-from darchenco.dibujos.generar import dibujar, en_fila
-from darchenco.dibujos.piezas import PIEZAS, SHIBA, Cuerpo, cadena
+from darchenco.dibujos.generar import Perro, dibujar_colores, en_fila
+from darchenco.dibujos.perros.shiba import PERRO as SHIBA
+from darchenco.dibujos.piezas import PIEZAS, Cuerpo, cadena
 from darchenco.estados import Estado
+from darchenco.razas import RAZAS
 
 D = Path("darchenco/dibujos")
 PERROS = [(nombre, color) for nombre, piezas in PIEZAS.items() for color in piezas.colores]
@@ -108,6 +113,21 @@ def test_medidas_de_cada_raza(raza):
     assert isinstance(medidas["alcance"], float)
 
 
+def test_el_catalogo_y_los_dibujos_van_a_la_par():
+    assert {raza.id: list(raza.colores) for raza in RAZAS.values()} == {
+        raza: list(piezas.colores) for raza, piezas in PIEZAS.items()}
+
+
+@pytest.mark.parametrize("una, otra", list(combinations(PIEZAS, 2)))
+def test_silueta_propia(una, otra):
+    def silueta(raza):
+        tira = Image.open(D / raza / next(iter(PIEZAS[raza].colores)) / "quieto.png")
+        return cuadros_de(tira)[0].getchannel("A")
+
+    distintos = ImageChops.difference(silueta(una), silueta(otra)).histogram()[255]
+    assert distintos >= 60
+
+
 def test_muestra_sin_extension_y_en_carpeta_nueva(tmp_path):
     cuadros = [Image.new("RGBA", (48, 48), color) for color in ("red", "blue")]
     dibujos = {("shiba", "naranja"): {Estado.QUIETO: cuadros, Estado.SALTAR: cuadros}}
@@ -119,10 +139,11 @@ def test_muestra_sin_extension_y_en_carpeta_nueva(tmp_path):
 
 # --- Una raza inventada, solo para probar que las medidas son de cada una ----
 
-OSCURO, MOTA, LINEA, IRIS = "#2a2430", "#c060d0", "#e0a050", "#58b8f0"
+OSCURO, MOTA, LINEA, IRIS, PARPADO = (
+    "#2a2430", "#c060d0", "#e0a050", "#58b8f0", "#90a8d0")
 NEGRO = SHIBA.colores["naranja"] | {
     "1": "#1a1620", "2": OSCURO, "3": OSCURO, "4": OSCURO, "5": OSCURO,
-    "m": MOTA, "L": LINEA, "I": IRIS}
+    "m": MOTA, "L": LINEA, "I": IRIS, "P": PARPADO}
 CADERA = (8, 36, 2, 2)  # mota del tronco justo donde nace la pata trasera
 
 
@@ -161,9 +182,8 @@ def paticorto():
 
 @pytest.fixture(scope="module")
 def tiras_paticorto():
-    piezas = paticorto()
     return {estado: en_fila(cuadros)
-            for estado, cuadros in dibujar(piezas, piezas.colores["negro"]).items()}
+            for estado, cuadros in dibujar_colores(paticorto())["negro"].items()}
 
 
 @pytest.mark.parametrize("estado", list(Estado))
@@ -226,7 +246,8 @@ def test_los_ojos_cerrados_se_ven_sobre_pelo_oscuro(tiras_paticorto):
 def test_el_iris_es_de_cada_paleta(tiras_paticorto):
     assert rgba(IRIS) in recorte(tiras_paticorto[Estado.QUIETO], 0, 0, 48, 48)
     sin_iris = {letra: color for letra, color in NEGRO.items() if letra != "I"}
-    quieto = dibujar(paticorto(), sin_iris)[Estado.QUIETO][0]
+    otro = replace(paticorto(), colores={"liso": sin_iris})
+    quieto = dibujar_colores(otro)["liso"][Estado.QUIETO][0]
     assert rgba(IRIS) not in recorte(quieto, 0, 0, 48, 48)
 
 
@@ -238,10 +259,53 @@ def test_borde_claro_ajeno_al_pelo_da_error_claro():
 def test_las_orejas_caidas_tapan_la_cara():
     piezas = paticorto()
     por_detras = replace(piezas, cabeza=replace(piezas.cabeza, orejas_delante=False))
-    paleta = piezas.colores["negro"]
-    delante, detras = (dibujar(p, paleta)[Estado.QUIETO][0] for p in (piezas, por_detras))
+    delante, detras = (dibujar_colores(p)["negro"][Estado.QUIETO][0] for p in (piezas, por_detras))
     x0, y0, x1, y1 = ImageChops.difference(delante, detras).getbbox(alpha_only=False)
     assert y1 - y0 > 8
+
+
+def test_los_parpados_y_las_gafas_tienen_su_color(tiras_paticorto):
+    assert rgba(PARPADO) in recorte(tiras_paticorto[Estado.COLGADO], 0, 0, 48, 48)
+    piezas = paticorto()
+    (cx, cy), (ox, oy) = piezas.posturas["de_pie"].cabeza, piezas.cabeza.ojos[0]
+    x, y = cx + ox, cy + oy
+    # Todo el lado de arriba de la montura es oscuro aunque los ojos cerrados sean claros.
+    assert recorte(tiras_paticorto[Estado.GAFITAS], x - 4, y, x + 3, y + 1) == {
+        rgba(NEGRO["k"])}
+
+
+def test_las_manchas_giran_con_la_pata_que_no_pisa():
+    delantera = replace(SHIBA.delantera, manchas=(("pie", "mota", (-2, -9, 4, 6)),))
+    perro = Perro(replace(paticorto(), delantera=delantera))
+
+    def centro(pie, pisa):
+        mota = [p for p, letra in perro.pata("delantera", (0, 0), pie, pisa).items()
+                if letra == "m"]
+        return sum(x for x, _ in mota) / len(mota), sum(y for _, y in mota) / len(mota)
+
+    (_, abajo), (_, arriba) = centro((0, 9), False), centro((0, -9), False)
+    derecha, _ = centro((9, 0), False)
+    assert 0 < abajo < 9 and -9 < arriba < 0 and 0 < derecha < 9
+
+
+def test_la_cabeza_se_aparta_al_mirar_atras_lo_que_diga_la_postura():
+    def izquierda(vuelta):
+        de_pie = replace(SHIBA.posturas["de_pie"], vuelta=vuelta)
+        perro = Perro(replace(SHIBA, posturas=SHIBA.posturas | {"de_pie": de_pie}))
+        return min(x for (x, _), letra in perro.de_pie(espejo=True).items() if letra == "T")
+
+    assert izquierda(5) == izquierda(1) + 4
+
+
+@pytest.mark.parametrize("alcance", [0.0, 0.49, 1.51, float("nan")])
+def test_alcance_fuera_de_medida_da_error_claro(alcance):
+    with pytest.raises(ValueError, match="alcance"):
+        replace(SHIBA, alcance=alcance)
+
+
+@pytest.mark.parametrize("primero", ["piezas", "perros.shiba"])
+def test_se_puede_cargar_primero_cualquiera(primero):
+    subprocess.run([sys.executable, "-c", f"import darchenco.dibujos.{primero}"], check=True)
 
 
 def test_cara_fuera_de_la_cabeza_da_error_claro():

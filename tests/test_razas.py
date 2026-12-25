@@ -24,8 +24,29 @@ def tres_razas(monkeypatch):
     return razas.RAZAS
 
 
-def test_de_fabrica_esta_el_shiba():
-    assert RAZAS["shiba"] == Raza("shiba", "Shiba", {"naranja": "Naranja"}, 1.0, 1.0, 1.0)
+# Paseo, velocidad y sueño de cada perro.
+CARACTERES = {
+    "shiba": (1.0, 1.0, 1.0), "chihuahua": (1.3, 1.2, 0.9), "salchicha": (0.9, 0.8, 1.2),
+    "pug": (0.6, 0.7, 2.0), "corgi": (1.3, 1.1, 1.0), "golden": (1.1, 1.0, 1.0),
+    "husky": (1.8, 1.4, 0.6), "labrador": (1.2, 1.0, 1.1), "pastor_aleman": (1.2, 1.2, 0.7),
+    "rottweiler": (0.8, 0.9, 1.1), "dalmata": (1.6, 1.3, 0.7), "ganadero": (1.7, 1.4, 0.6),
+}
+
+
+def test_de_fabrica_esta_el_shiba_naranja():
+    assert next(iter(RAZAS)) == "shiba"
+    assert next(iter(RAZAS["shiba"].colores.items())) == ("naranja", "Naranja")
+
+
+@pytest.mark.parametrize("raza", list(RAZAS.values()), ids=lambda raza: raza.id)
+def test_caracter_de_cada_perro(raza):
+    assert (raza.paseo, raza.velocidad, raza.sueno) == CARACTERES[raza.id]
+
+
+@pytest.mark.parametrize("raza", list(RAZAS.values()), ids=lambda raza: raza.id)
+def test_nombres_visibles_con_una_mayuscula_inicial(raza):
+    for nombre in (raza.nombre, *raza.colores.values()):
+        assert nombre == nombre.capitalize()
 
 
 def test_una_raza_no_se_puede_cambiar():
@@ -104,5 +125,6 @@ def test_cada_fecha_tiene_su_perro(catalogo, n, dia, perro):
     assert raza_del_dia(dia) == perro
 
 
-def test_con_una_sola_raza_sale_esa():
-    assert {raza_del_dia(d) for d in DIAS} == {("shiba", "naranja")}
+def test_con_una_sola_raza_sale_esa(catalogo):
+    catalogo(1)
+    assert {raza_del_dia(d) for d in DIAS} == {("r0", "a")}

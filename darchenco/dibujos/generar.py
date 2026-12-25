@@ -4,7 +4,7 @@ raza, `medidas.json`.
     python -m darchenco.dibujos.generar [--muestra RUTA]
 
 Aquí están las posturas, los gestos y los tiempos comunes. La forma de cada raza está en
-`piezas.py` y las herramientas de dibujo, en `trazo.py`.
+`perros` y las herramientas de dibujo, en `trazo.py`.
 """
 
 import argparse
@@ -16,8 +16,8 @@ from pathlib import Path
 from PIL import Image
 
 from darchenco.dibujos.muestra import guardar_muestra
-from darchenco.dibujos.piezas import PIEZAS, Piezas
-from darchenco.dibujos.trazo import Sitio, contorno, mapa, mover, plano, poner, recortar, volumen
+from darchenco.dibujos.piezas import PIEZAS, SUPLENTES, Piezas
+from darchenco.dibujos.trazo import Sitio, contorno, mapa, plano, poner, recortar, volumen
 from darchenco.estados import Estado
 
 LADO = 48
@@ -26,9 +26,6 @@ PISADA = 44.6     # altura del centro de un pie apoyado
 CARPETA = Path(__file__).parent
 
 # --- Rasgos y símbolos comunes a todas las razas -----------------------------
-
-# Letras que una paleta puede dejar sin definir, y la que hace sus veces.
-SUPLENTES = {"L": "k", "M": "K", "I": "k"}
 
 OJOS = {  # el cercano y el lejano, algo más estrecho
     "abiertos": ([".kkk.", "kddIk", "kdkIk", "kIkIk", "kIIdk", ".kkk."],
@@ -43,8 +40,8 @@ OJOS = {  # el cercano y el lejano, algo más estrecho
                [".kk.", "kIdk", "kIIk", "kIIk", "dkkd", ".dd."]),
     "grandes": ([".kkkk.", "kddddk", "kddddk", "kdkkdk", "kdIIdk", "kddddk", ".kkkk."],
                 [".kkk.", "kdddk", "kdddk", "kdkdk", "kdIdk", "kdddk", ".kkk."]),
-    "aburridos": ([".....", "MMMMM", "kkkkk", "kdIId", ".kkk."],
-                  ["....", "MMMM", "kkkk", "kdId", ".kk."]),
+    "aburridos": ([".....", "PPPPP", "kkkkk", "kdIId", ".kkk."],
+                  ["....", "PPPP", "kkkk", "kdId", ".kk."]),
 }
 
 BOCAS = {
@@ -57,7 +54,7 @@ BOCAS = {
 }
 
 NARIZ = ["kkkk", "kdkk", ".kk."]
-GAFAS = (["LLLLLLL", *["LGGGGGL"] * 5, "LLLLLLL"], ["LLLLLL", *["LGGGGL"] * 5, "LLLLLL"])
+GAFAS = (["kkkkkkk", *["kGGGGGk"] * 5, "kkkkkkk"], ["kkkkkk", *["kGGGGk"] * 5, "kkkkkk"])
 CHAPA = [".kk.", "kdYk", "kYYk", ".kk."]
 
 INTERROGACION = [".ddd.", "dd.dd", "...dd", "..dd.", "..dd.", ".....", "..dd."]
@@ -89,7 +86,7 @@ class Perro:
 
     def terminar(self, cuadro, *simbolos):
         """Pone el borde al perro y, aparte, a los símbolos que lo acompañan."""
-        cuadro = contorno(cuadro, self.bordes)
+        cuadro = contorno(cuadro, self.bordes, "B")
         for simbolo in simbolos:
             cuadro = contorno(simbolo, {}) | cuadro
         return cuadro
@@ -132,11 +129,11 @@ class Perro:
         for punto in cabeza.rubor:
             rasgo(["pp"], punto)
         for punto in cabeza.cejas:
-            rasgo(["dd"], punto)
-        rasgo(NARIZ, cabeza.nariz)
-        rasgo(BOCAS[boca], cabeza.boca)
+            rasgo(["CC"], punto)
+        rasgo(cabeza.rasgos.get("nariz", NARIZ), cabeza.nariz)
+        rasgo(cabeza.rasgos.get(("boca", boca), BOCAS[boca]), cabeza.boca)
         if gafas is None:
-            for filas, punto in zip(OJOS[ojos], cabeza.ojos):
+            for filas, punto in zip(cabeza.rasgos.get(("ojos", ojos), OJOS[ojos]), cabeza.ojos):
                 rasgo(filas, punto)
         else:
             for cristal, punto, dx in zip(GAFAS, cabeza.ojos, (-1, 0)):
@@ -144,8 +141,8 @@ class Perro:
                 rasgo(["kk", "kI", "kk"], punto, dx, 2)
                 rasgo(["d"], punto, dx + gafas, 1)
                 rasgo(["d"], punto, dx + gafas - 1, 2)
-            rasgo(["LLLL"], cabeza.ojos[0], -6, 2)  # patilla
-            rasgo(["L"], cabeza.ojos[0], 3, 2)      # puente
+            rasgo(["kkkk"], cabeza.ojos[0], -6, 2)  # patilla
+            rasgo(["k"], cabeza.ojos[0], 3, 2)      # puente
         return cara
 
     def collar(self, sitio, chapa=2):
@@ -160,10 +157,10 @@ class Perro:
         poner(cuadro, self.collar(sitio), "K")
         poner(cuadro, self.cabeza(sitio, **gesto), "K")
 
-    def pata(self, cual, cadera, pie, pisa=True, **capa):
+    def pata(self, cual, cadera, pie, pisa=True, capas=()):
         """Pata que va de la cadera al pie; si no pisa, se estira hacia él.
 
-        `capa` son las manchas del tronco que siguen sobre ella y su sitio, como en `volumen`.
+        `capas` son las manchas del tronco que siguen sobre ella, como en `volumen`.
         """
         lejana = cual.endswith("lejana")
         medidas = self.piezas.trasera if cual.startswith("trasera") else self.piezas.delantera
@@ -172,18 +169,20 @@ class Perro:
         if pisa:
             tobillo = px + medidas.tobillo[0], py + medidas.tobillo[1]
             punta = px + r_pie, py + 0.3
+            giro = 0.0
         else:
             lejos = math.hypot(px - x, py - y) or 1
             tobillo = pie
             punta = px + (px - x) / lejos, py + (py - y) / lejos
+            giro = math.atan2(x - px, py - y)
         rodilla = articular(cadera, tobillo, medidas.huesos, medidas.codo)
         formas = ((x, y, r_cadera, *rodilla, r_rodilla), (*rodilla, r_rodilla, *tobillo, r_tobillo),
                   (*tobillo, r_tobillo, px, py, r_pie), (px, py, r_pie, *punta, r_pie * 0.9))
         puntos = {"cadera": cadera, "rodilla": rodilla, "pie": pie}
         return volumen(formas, self.piezas.pelajes_lejanos if lejana else self.piezas.pelajes,
-                       manchas=[(pelo, mover(forma, *puntos[donde]))
-                                for donde, pelo, forma in medidas.manchas],
-                       suave=1, **capa)
+                       capas=[(pelo, forma, Sitio(*puntos[donde], giro))
+                              for donde, pelo, forma in medidas.manchas] + list(capas),
+                       suave=1)
 
     def poner_pata(self, cuadro, postura, sitio, cual, pie, pisa=True, bordeada=False):
         """Pata del tronco puesto en `sitio`; `pie` recibe la cadera y da el punto al que llega.
@@ -194,8 +193,8 @@ class Perro:
         if cual.endswith("lejana"):
             pata, borde, desde = self.pata(cual, cadera, pie(*cadera), pisa), "k", -LADO
         else:
-            pata = self.pata(cual, cadera, pie(*cadera), pisa, capa=postura.capa,
-                             sitio_capa=sitio)
+            pata = self.pata(cual, cadera, pie(*cadera), pisa,
+                             [(*mancha, sitio) for mancha in postura.capa])
             borde, desde = self.sombra, -LADO if bordeada else cadera[1] + 1
         poner(cuadro, recortar(pata, SUELO), borde, desde)
 
@@ -223,7 +222,7 @@ class Perro:
         pisar("trasera", tras)
         x, y = postura.cabeza
         if espejo:
-            x += 3  # para no meter la nariz en la cola
+            x += postura.vuelta
         self.poner_cabeza(cuadro, self.sitio_cabeza(x, y + dy + cabeza_dy, giro, espejo), **gesto)
         return cuadro
 
@@ -428,11 +427,13 @@ def a_imagen(dibujo, paleta, nombre):
     return imagen
 
 
-def dibujar(piezas, paleta):
-    """Todas las tiras de una raza en un color: {estado: [fotogramas]}."""
+def dibujar_colores(piezas):
+    """Todas las tiras de una raza en cada color: {color: {estado: [fotogramas]}}."""
     perro = Perro(piezas)
-    return {estado: [a_imagen(dibujo, paleta, estado) for dibujo in cuadros(perro)]
-            for estado, (cuadros, _, _) in ANIMACIONES.items()}
+    tiras = {estado: cuadros(perro) for estado, (cuadros, _, _) in ANIMACIONES.items()}
+    return {color: {estado: [a_imagen(dibujo, paleta, estado) for dibujo in dibujos]
+                    for estado, dibujos in tiras.items()}
+            for color, paleta in piezas.colores.items()}
 
 
 def en_fila(cuadros):
@@ -462,8 +463,8 @@ def guardar(dibujos, carpeta=CARPETA):
 
 
 def dibujar_todo():
-    return {(nombre, color): dibujar(piezas, paleta)
-            for nombre, piezas in PIEZAS.items() for color, paleta in piezas.colores.items()}
+    return {(raza, color): tiras
+            for raza, piezas in PIEZAS.items() for color, tiras in dibujar_colores(piezas).items()}
 
 
 def main():
