@@ -24,9 +24,15 @@ class Postura:
     """Dónde va cada parte en el cuadro de 48x48."""
     tronco: Cuerpo
     cabeza: tuple        # esquina superior izquierda de la cabeza
-    patas: dict          # cuál -> (x de la cadera, y de la cadera, x del pie cuando pisa)
+    patas: dict          # cuál -> x e y de la cadera y, si pisa, x del pie; si cuelga, lo que
+                         # se aparta el pie de la cadera, en x y en y
     cola: tuple = None   # nacimiento de la cola de la raza...
     rabo: Cuerpo = None  # ...o cola propia de la postura
+    capa: tuple = ()     # manchas (pelo, forma) del tronco que siguen por la cadera y el hombro
+                         # de las patas cercanas: una silla de montar, unas motas...
+    eje: tuple = None    # centro sobre el que gira el cuerpo cuando no pisa
+    nuca: tuple = None   # tumbado: lo que se aparta el collar (x, y) para asomar tras la cabeza y
+                         # dónde queda la chapa respecto a su centro
 
 
 @dataclass(frozen=True)
@@ -35,7 +41,7 @@ class Pata:
     huesos: tuple      # de la cadera a la rodilla y de ahí al tobillo
     tobillo: tuple     # dónde queda respecto al pie cuando pisa
     codo: int          # hacia dónde se dobla: -1, la rodilla, hacia delante; 1, hacia atrás
-    calcetin: float    # hasta dónde llega el pelo claro desde el pie; 0 si no tiene
+    manchas: tuple     # (dónde, pelo, forma): la forma se mide desde "cadera", "rodilla" o "pie"
 
 
 @dataclass(frozen=True)
@@ -64,21 +70,29 @@ class Cabeza:
 
 @dataclass(frozen=True)
 class Piezas:
-    colores: dict      # nombre -> paleta {letra: color}, de 16 como máximo. Las partes comunes
-                       # usan k K (bordes), d (brillos), p (lengua), t T Y (collar) y G (gafas)
-    pelajes: dict      # clase de pelo -> letras de sus cinco tonos, de sombra a luz. Siempre hay
-                       # "base" y, si alguna pata tiene calcetín, "claro"
+    colores: dict      # nombre -> paleta {letra: color}, de 16 colores distintos como máximo.
+                       # Las partes comunes usan k K (bordes), d (brillos), p (lengua), t T Y
+                       # (collar) y G (gafas). Pueden añadirse L (ojos cerrados y gafas), M (línea
+                       # de la boca y párpados) e I (iris); si faltan son k, K y k
+    pelajes: dict      # clase de pelo -> letras de sus cinco tonos, de sombra a luz; la general
+                       # es "base"
     pelajes_lejanos: dict  # lo mismo para las patas del otro lado, más apagadas
     cabeza: Cabeza
     cola: Cuerpo       # con su nacimiento en (0, 0)
     delantera: Pata
     trasera: Pata
     alcance: float     # lo que se estiran las patas al andar o en el aire; 1 es lo del shiba
+    borde_claro: str   # letras del pelo que, donde da la luz, llevan un borde suave y no oscuro
     posturas: dict     # de_pie, aire, panza_arriba, ovillo, en_vilo y sentado
+
+    def __post_init__(self):
+        sobran = set(self.borde_claro) - set("".join(self.pelajes.values()))
+        if sobran:
+            raise ValueError(f"borde_claro usa letras que no son del pelo: {sorted(sobran)}")
 
 
 def espiral(cx, cy, desde, hasta, radio, radio_final):
-    """Puntos de una espiral alrededor de (cx, cy). Ángulos en grados, 0 a la derecha y 90 abajo."""
+    """Puntos de una espiral alrededor de (cx, cy). Grados: 0 a la derecha, 90 abajo."""
     puntos = []
     for i in range(17):
         t = i / 16
@@ -137,9 +151,8 @@ SHIBA = Piezas(
                 (("2", ((14, 8), (18, -0.5), (20, -1), (21.5, 0), (23, 11), (18, 11))),
                  ("K", ((17, 8), (19.5, 1.5), (21, 10))),)),
             "baja": (
-                (("4", ((3, 12), (-1.5, 5), (-0.5, 3.5), (2, 3), (11, 6.5), (8, 11))),
-                 ("3", ((4, 12), (1, 6), (3, 3.5), (11, 6.5), (8, 11))),
-                 ("K", ((4, 11), (2, 6), (8, 8)))),
+                (("4", ((3, 12), (-2.6, 3.6), (4, 3.6), (11, 6.5), (8, 11))),
+                 ("3", ((3, 12), (-0.6, 6), (11, 6.5), (8, 11)))),
                 (("2", ((12, 7), (13, 2.5), (14.5, 2), (19, 4), (22, 9))),)),
         },
         orejas_delante=False,
@@ -150,10 +163,11 @@ SHIBA = Piezas(
                 manchas=(("claro", (0.2, -5.4, 5.2, 5.4)),),
                 surcos=(((-1.5, 2),) + espiral(0, -5, 130, 430, 3.9, 1.2),)),
     delantera=Pata(radios=(3.6, 2.6, 2.0, 2.0), huesos=(5.4, 5.2), tobillo=(-0.4, -2), codo=1,
-                   calcetin=4),
+                   manchas=(("pie", "claro", (0, 0, 4, 4)),)),
     trasera=Pata(radios=(5.4, 3.2, 1.9, 1.9), huesos=(5.2, 4.6), tobillo=(-2.2, -4.2), codo=-1,
-                 calcetin=4),
+                 manchas=(("pie", "claro", (0, 0, 4, 4)),)),
     alcance=1.0,
+    borde_claro="345cd",
     posturas={
         "de_pie": Postura(
             tronco=Cuerpo(
@@ -173,8 +187,9 @@ SHIBA = Piezas(
                                     (13, 40))),),
                 mechones=((17, 25), (21, 28))),
             cabeza=(21, 5), cola=(13, 24),
-            patas={"trasera": (13, 30, 0), "delantera": (28, 30, 0),
-                   "trasera_lejana": (16, 31, 0), "delantera_lejana": (31, 30, 0)}),
+            patas={"trasera": (13, 30), "delantera": (28, 30),
+                   "trasera_lejana": (16, 31), "delantera_lejana": (31, 30)},
+            eje=(20, 30)),
         "panza_arriba": Postura(
             tronco=Cuerpo(
                 formas=((11, 34, 6.6, 26, 35, 7), (19, 34, 8, 7)),
@@ -182,14 +197,15 @@ SHIBA = Piezas(
                                     (12, 32.5), (6, 33))),),
                 mechones=((13, 36), (20, 37))),
             cabeza=(22, 15), cola=(7, 37),
-            patas={"trasera": (9, 33, 0), "delantera": (21, 33, 0),
-                   "trasera_lejana": (13, 31, 0), "delantera_lejana": (23, 31, 0)}),
+            patas={"trasera": (9, 33), "delantera": (21, 33),
+                   "trasera_lejana": (13, 31), "delantera_lejana": (23, 31)},
+            eje=(20, 30)),
         "ovillo": Postura(
             tronco=Cuerpo(formas=((24, 37, 19.5, 10), (14, 38, 11, 9)),
                           mechones=((14, 31), (20, 30), (10, 35), (17, 34))),
-            cabeza=(18, 23), patas={"trasera": (11, 40, 0)},
+            cabeza=(18, 23), patas={}, nuca=(7, -6, -6),
             rabo=Cuerpo(formas=cadena((5, 40, 4), (8, 43, 3.7), (14, 43.4, 3.7), (19, 42.8, 4),
-                                      (24, 43, 3.7), (29, 44, 2.4)),
+                                      (22.8, 42, 4.8), (29, 44, 2.4)),
                         manchas=(("claro", ((20, 36), (22, 40), (20, 42), (22, 44), (20, 48),
                                             (36, 48), (36, 36))),),
                         mechones=((11, 43), (16, 44)))),
@@ -200,9 +216,11 @@ SHIBA = Piezas(
                                     (34, 20))),),
                 mechones=((13, 31),)),
             cabeza=(12, 2),
-            patas={"trasera": (18.5, 36, 0), "delantera": (22.5, 26, 0),
-                   "trasera_lejana": (21, 35, 0), "delantera_lejana": (26, 26, 0)},
-            rabo=Cuerpo(formas=cadena((15, 33, 2.4), (10.5, 35, 2.8), (8, 39, 2.8), (9.5, 42.5, 1.9)),
+            patas={"trasera": (18.5, 36, 4, 8.8), "delantera": (22.5, 26, 2.5, 11),
+                   "trasera_lejana": (21, 35, 7, 8), "delantera_lejana": (26, 26, 5, 9.5)},
+            eje=(24, 4),
+            rabo=Cuerpo(formas=cadena((15, 33, 2.4), (10.5, 35, 2.8), (8, 39, 2.8),
+                                      (9.5, 42.5, 1.9)),
                         manchas=(("claro", ((3, 41), (16, 40), (16, 48), (3, 48))),))),
         "sentado": Postura(
             tronco=Cuerpo(

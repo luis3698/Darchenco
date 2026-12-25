@@ -112,11 +112,24 @@ def test_muestra_sin_extension_y_en_carpeta_nueva(tmp_path):
 
 # --- Una raza inventada, solo para probar que las medidas son de cada una ----
 
+OSCURO, MOTA, LINEA, IRIS = "#2a2430", "#c060d0", "#e0a050", "#58b8f0"
+NEGRO = SHIBA.colores["naranja"] | {
+    "1": "#1a1620", "2": OSCURO, "3": OSCURO, "4": OSCURO, "5": OSCURO,
+    "m": MOTA, "L": LINEA, "I": IRIS}
+CADERA = (8, 36, 2, 2)  # mota del tronco justo donde nace la pata trasera
+
+
+def rgba(color):
+    return (*bytes.fromhex(color[1:]), 255)
+
+
 def paticorto():
-    """Patas más cortas, cuerpo más largo, hocico en otro sitio y orejas caídas."""
+    """Oscuro y con motas, de patas más cortas, cuerpo más largo, hocico en otro sitio, orejas
+    caídas y ojos azules."""
     def acortar(pata):
         return replace(pata, huesos=tuple(h * 0.6 for h in pata.huesos),
-                       tobillo=(pata.tobillo[0], pata.tobillo[1] * 0.6))
+                       tobillo=(pata.tobillo[0], pata.tobillo[1] * 0.6),
+                       manchas=(("pie", "mota", (0, 0, 2, 2)),))
 
     de_pie = replace(
         SHIBA.posturas["de_pie"],
@@ -124,14 +137,17 @@ def paticorto():
                       manchas=(("claro", (20, 41, 14, 4)),)),
         cabeza=(20, 7), cola=(5, 31),
         patas={"trasera": (8, 37, 7), "delantera": (29, 37, 28),
-               "trasera_lejana": (11, 37, 13), "delantera_lejana": (32, 37, 34)})
+               "trasera_lejana": (11, 37, 13), "delantera_lejana": (32, 37, 34)},
+        capa=(("mota", CADERA),))
     caida = ((("3", ((0, 7), (5, 5), (6, 15), (3, 19), (-1, 16))),),
              (("2", ((18, 6), (22, 8), (23, 14), (20, 12))),))
     cabeza = replace(SHIBA.cabeza, nariz=(21, 13), boca=(19, 16), cejas=(), rubor=(),
                      orejas=dict.fromkeys(("normal", "arriba", "baja"), caida),
                      orejas_delante=True)
-    return replace(SHIBA, cabeza=cabeza, delantera=acortar(SHIBA.delantera),
-                   trasera=acortar(SHIBA.trasera), alcance=0.6,
+    return replace(SHIBA, colores={"negro": NEGRO}, cabeza=cabeza,
+                   pelajes=SHIBA.pelajes | {"mota": "mmmmm"},
+                   pelajes_lejanos=SHIBA.pelajes_lejanos | {"mota": "mmmmm"},
+                   delantera=acortar(SHIBA.delantera), trasera=acortar(SHIBA.trasera), alcance=0.6,
                    cola=Cuerpo(formas=cadena((0, 0, 2), (-1, -6, 1.8), (0, -11, 1.2))),
                    posturas=SHIBA.posturas | {"de_pie": de_pie})
 
@@ -140,7 +156,7 @@ def paticorto():
 def tiras_paticorto():
     piezas = paticorto()
     return {estado: en_fila(cuadros)
-            for estado, cuadros in dibujar(piezas, piezas.colores["naranja"]).items()}
+            for estado, cuadros in dibujar(piezas, piezas.colores["negro"]).items()}
 
 
 @pytest.mark.parametrize("estado", list(Estado))
@@ -170,10 +186,52 @@ def test_otra_raza_usa_sus_medidas(tiras_paticorto):
     assert es_nariz(otra, (20, 7), (21, 13))
 
 
+def recorte(cuadro, x0, y0, x1, y1):
+    return set(cuadro.crop((x0, y0, x1, y1)).get_flattened_data())
+
+
+def test_las_patas_llevan_sus_manchas(tiras_paticorto):
+    for estado in (Estado.QUIETO, Estado.CAMINAR):
+        for cuadro in cuadros_de(tiras_paticorto[estado]):
+            for lado in ((0, 38, 20, 48), (22, 38, 44, 48)):
+                assert rgba(MOTA) in recorte(cuadro, *lado), (estado, lado)
+
+
+def test_las_manchas_del_tronco_siguen_por_la_pata(tiras_paticorto):
+    x, y = CADERA[:2]
+    for estado in (Estado.QUIETO, Estado.PENSAR):
+        cuadro = cuadros_de(tiras_paticorto[estado])[0]
+        assert recorte(cuadro, x - 1, y - 1, x + 2, y + 2) == {rgba(MOTA)}
+
+
+def test_los_ojos_cerrados_se_ven_sobre_pelo_oscuro(tiras_paticorto):
+    piezas = paticorto()
+    (cx, cy), (ox, oy) = piezas.posturas["de_pie"].cabeza, piezas.cabeza.ojos[0]
+    x, y = cx + ox, cy + oy
+    cerrado = cuadros_de(tiras_paticorto[Estado.PARPADEO])[1]
+    assert recorte(cerrado, x - 1, y + 4, x + 2, y + 5) == {rgba(LINEA)}
+    assert max(sum(color[:3]) for color in recorte(cerrado, x - 1, y, x + 2, y + 4)) < 200
+    assert sum(rgba(LINEA)[:3]) > 400
+    feliz = cuadros_de(tiras_paticorto[Estado.FELIZ])[0]
+    assert rgba(LINEA) in recorte(feliz, x - 2, y, x + 3, y + 5)
+
+
+def test_el_iris_es_de_cada_paleta(tiras_paticorto):
+    assert rgba(IRIS) in recorte(tiras_paticorto[Estado.QUIETO], 0, 0, 48, 48)
+    sin_iris = {letra: color for letra, color in NEGRO.items() if letra != "I"}
+    quieto = dibujar(paticorto(), sin_iris)[Estado.QUIETO][0]
+    assert rgba(IRIS) not in recorte(quieto, 0, 0, 48, 48)
+
+
+def test_borde_claro_ajeno_al_pelo_da_error_claro():
+    with pytest.raises(ValueError, match="borde_claro.*'z'"):
+        replace(SHIBA, borde_claro="3z")
+
+
 def test_las_orejas_caidas_tapan_la_cara():
     piezas = paticorto()
     por_detras = replace(piezas, cabeza=replace(piezas.cabeza, orejas_delante=False))
-    paleta = piezas.colores["naranja"]
+    paleta = piezas.colores["negro"]
     delante, detras = (dibujar(p, paleta)[Estado.QUIETO][0] for p in (piezas, por_detras))
     x0, y0, x1, y1 = ImageChops.difference(delante, detras).getbbox(alpha_only=False)
     assert y1 - y0 > 8
