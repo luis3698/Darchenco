@@ -130,7 +130,7 @@ class Perro:
         for forma in delante:
             poner(cara, forma, self.sombra)
         for punto in cabeza.rubor:
-            rasgo(["pp"], punto)
+            rasgo(["RR"], punto)
         for punto in cabeza.cejas:
             rasgo(["CC"], punto)
         rasgo(cabeza.rasgos.get("nariz", NARIZ), cabeza.nariz)
@@ -144,8 +144,11 @@ class Perro:
                 rasgo(["kk", "kI", "kk"], punto, dx, 2)
                 rasgo(["d"], punto, dx + gafas, 1)
                 rasgo(["d"], punto, dx + gafas - 1, 2)
-            rasgo(["kkkk"], cabeza.ojos[0], -6, 2)  # patilla
-            rasgo(["k"], cabeza.ojos[0], 3, 2)      # puente
+            (x, y), (lejos, _) = cabeza.ojos
+            patilla = min(4, x - 5)  # sin salirse de la cabeza
+            rasgo(["k" * patilla], (x, y), patilla // 2 - patilla - 4, 2)
+            puente = max(0, lejos - x - 6)
+            rasgo(["k" * puente], (x, y), 3 + puente // 2, 2)
         return cara
 
     def collar(self, sitio, chapa=2):

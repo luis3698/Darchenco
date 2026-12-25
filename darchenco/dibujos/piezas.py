@@ -17,6 +17,7 @@ SUPLENTES = {
     "P": "K",  # párpados
     "I": "k",  # iris
     "C": "d",  # cejas
+    "R": "p",  # rubor
     "B": "k",  # borde de la silueta
     # Segundo pelaje, de sombra a luz: el fuego de unos colores que en otros no se distingue.
     "6": "1", "7": "2", "8": "3", "9": "4", "0": "5",
@@ -130,4 +131,5 @@ def cadena(*puntos):
 PIEZAS = {raza: import_module(f"darchenco.dibujos.perros.{raza}").PERRO for raza in (
     "shiba",
     "salchicha",
+    "pug",
 )}
