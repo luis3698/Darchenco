@@ -23,7 +23,7 @@ registro = logging.getLogger(__name__)
 
 @dataclass
 class Ajustes:
-    tamano: int = 1  # veces el dibujo de 48 píxeles
+    tamano: int = 2  # veces el dibujo de 48 píxeles
     velocidad: int = 60  # píxeles por segundo
     paseo: str = "normal"
     subir_ventanas: bool = True

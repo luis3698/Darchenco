@@ -32,13 +32,13 @@ def test_sin_archivo_usa_fabrica():
 
 
 def test_guardar_y_cargar():
-    guardar(Ajustes(tamano=2, paseo="mucho"))
-    assert cargar() == Ajustes(tamano=2, paseo="mucho")
+    guardar(Ajustes(tamano=3, paseo="mucho"))
+    assert cargar() == Ajustes(tamano=3, paseo="mucho")
 
 
 def test_guardar_y_cargar_todos_los_campos(otra_raza):
     ajustes = Ajustes(
-        tamano=2, velocidad=150, paseo="poco", subir_ventanas=False,
+        tamano=3, velocidad=150, paseo="poco", subir_ventanas=False,
         minutos_dormir=45, globo=False, esconder_pantalla_completa=False,
         raza="otra", color="negro", nombres={"otra": "Ñoño"},
         caracter=False, perro_sorpresa=True,
@@ -84,14 +84,14 @@ def ocupado(monkeypatch, veces):
 
 
 def test_si_esta_ocupado_un_momento_se_reintenta(monkeypatch, esperas):
-    guardar(Ajustes(tamano=2))
+    guardar(Ajustes(tamano=3))
     ocupado(monkeypatch, 5)
-    assert cargar() == Ajustes(tamano=2)
+    assert cargar() == Ajustes(tamano=3)
     assert 0 < sum(esperas) < 1
 
 
 def test_si_sigue_ocupado_se_dice_y_no_se_toca(datos, monkeypatch, esperas):
-    guardar(Ajustes(tamano=2))
+    guardar(Ajustes(tamano=3))
     ocupado(monkeypatch, 10_000)
     with pytest.raises(OSError):
         cargar()
@@ -155,8 +155,8 @@ def test_apartar_sin_archivo_no_hace_nada(datos):
 
 
 def test_acepta_archivo_con_marca_bom(datos):
-    (datos / "ajustes.json").write_text('{"tamano": 2}', "utf-8-sig")
-    assert cargar() == Ajustes(tamano=2)
+    (datos / "ajustes.json").write_text('{"tamano": 3}', "utf-8-sig")
+    assert cargar() == Ajustes(tamano=3)
 
 
 def test_valor_malo_solo_afecta_a_su_campo(datos):
@@ -218,13 +218,13 @@ def test_nombre_con_espacios_cifras_y_acentos_vale(datos, nombre):
 def test_guardar_crea_la_carpeta(datos, monkeypatch):
     nueva = datos / "no" / "existe"
     monkeypatch.setenv("DARCHENCO_DATOS", str(nueva))
-    guardar(Ajustes(tamano=2))
-    assert cargar() == Ajustes(tamano=2)
+    guardar(Ajustes(tamano=3))
+    assert cargar() == Ajustes(tamano=3)
     assert [p.name for p in nueva.iterdir()] == ["ajustes.json"]
 
 
 def test_si_guardar_falla_queda_el_archivo_anterior(monkeypatch):
-    guardar(Ajustes(tamano=2))
+    guardar(Ajustes(tamano=3))
 
     def fallar(origen, destino):
         raise OSError("disco lleno")
@@ -232,7 +232,7 @@ def test_si_guardar_falla_queda_el_archivo_anterior(monkeypatch):
     monkeypatch.setattr(os, "replace", fallar)
     with pytest.raises(OSError):
         guardar(Ajustes(paseo="mucho"))
-    assert cargar() == Ajustes(tamano=2)
+    assert cargar() == Ajustes(tamano=3)
 
 
 def test_carpeta_de_la_variable(datos):

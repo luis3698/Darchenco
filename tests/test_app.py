@@ -256,15 +256,8 @@ def test_los_tres_tamanos_se_ven_y_se_guardan(darchenco, ajustes_abiertos, taman
     assert cargar().tamano == tamano
 
 
-def test_de_fabrica_es_pequeno():
-    assert Ajustes().tamano == 1
-
-def test_cambiar_el_tamano_se_ve_y_se_guarda(darchenco, ajustes_abiertos):
-    ajustes_abiertos.tamano[2].click()
-    assert darchenco.mascota.lado == 96
-    assert darchenco.ventana.width() == 96
-    assert cargar().tamano == 2
-
+def test_de_fabrica_es_mediano():
+    assert Ajustes().tamano == 2
 
 def test_todos_los_ajustes_del_perrito_se_guardan(darchenco, ajustes_abiertos):
     p = ajustes_abiertos
@@ -282,11 +275,11 @@ def test_todos_los_ajustes_del_perrito_se_guardan(darchenco, ajustes_abiertos):
 
 
 def test_el_panel_ensena_los_ajustes_guardados(arrancar):
-    a = arrancar(Ajustes(tamano=2, velocidad=90, paseo="poco", minutos_dormir=1,
+    a = arrancar(Ajustes(tamano=3, velocidad=90, paseo="poco", minutos_dormir=1,
                          globo=False, nombres={"shiba": "Canela"}))
     a.abrir_ajustes()
     p = a.panel
-    assert p.tamano[2].isChecked() and p.paseo["poco"].isChecked()
+    assert p.tamano[3].isChecked() and p.paseo["poco"].isChecked()
     assert (p.velocidad.value(), p.minutos.value(), p.minutos.text()) == (90, 1, "1 minuto")
     assert not p.globo.isChecked() and p.subir_ventanas.isChecked()
     assert p.nombre.text() == "Canela"
@@ -332,7 +325,7 @@ def test_un_color_sin_dibujos_deja_todo_como_estaba(dos_perros, arrancar):
 
 
 def test_arranca_con_un_color_sin_dibujos(dos_perros, arrancar):
-    a = arrancar(Ajustes(color="sin_dibujos", tamano=2))
+    a = arrancar(Ajustes(color="sin_dibujos", tamano=3))
     assert a.ventana.perro == ("shiba", "naranja")
     assert not a.icono.icon().isNull()
     a.abrir_ajustes()
@@ -340,7 +333,7 @@ def test_arranca_con_un_color_sin_dibujos(dos_perros, arrancar):
     # El suyo sigue siendo el elegido, aunque cambie otras cosas.
     a.panel.velocidad.setValue(150)
     a.cerrar()
-    assert cargar() == Ajustes(color="sin_dibujos", tamano=2, velocidad=150)
+    assert cargar() == Ajustes(color="sin_dibujos", tamano=3, velocidad=150)
 
 
 def test_con_su_perro_sin_dibujos_se_puede_elegir_otro_color(
@@ -413,20 +406,20 @@ def test_la_sorpresa_cambia_tambien_estando_oculto(dos_perros, arrancar, mundo):
 
 
 def test_restablecer_pide_confirmacion(arrancar):
-    a = arrancar(Ajustes(tamano=2, nombres={"shiba": "Canela"}))
+    a = arrancar(Ajustes(tamano=3, nombres={"shiba": "Canela"}))
     a.abrir_ajustes()
     caja = a.panel.confirmacion
     a.panel.restablecer.click()
     assert caja.isVisible()
     caja.reject()  # Escape o la X
-    assert a.ajustes.tamano == 2 and cargar().tamano == 2
+    assert a.ajustes.tamano == 3 and cargar().tamano == 3
     a.panel.restablecer.click()
     a.panel.no_restablecer.click()
-    assert cargar().tamano == 2
+    assert cargar().tamano == 3
     a.panel.restablecer.click()
     a.panel.si_restablecer.click()
     assert a.ajustes == cargar() == Ajustes()
-    assert a.panel.tamano[1].isChecked() and a.panel.nombre.text() == ""
+    assert a.panel.tamano[2].isChecked() and a.panel.nombre.text() == ""
 
 
 def test_abrir_carpeta_de_datos(darchenco, ajustes_abiertos, monkeypatch, tmp_path):
@@ -501,12 +494,12 @@ def test_si_no_se_puede_guardar_se_avisa_y_se_reintenta(
     def falla(_):
         raise PermissionError
     monkeypatch.setattr(app, "guardar", falla)
-    ajustes_abiertos.tamano[2].click()
-    assert darchenco.mascota.lado == 96
+    ajustes_abiertos.tamano[3].click()
+    assert darchenco.mascota.lado == 144
     assert ajustes_abiertos.aviso.isVisible()
     monkeypatch.setattr(app, "guardar", guardar)
     darchenco.cada_segundo()
-    assert cargar().tamano == 2
+    assert cargar().tamano == 3
     assert not ajustes_abiertos.aviso.isVisible()
 
 
@@ -528,7 +521,7 @@ def ilegibles(monkeypatch):
     return estado
 
 
-SUYOS = Ajustes(tamano=2, nombres={"shiba": "Canela"})
+SUYOS = Ajustes(tamano=3, nombres={"shiba": "Canela"})
 
 
 def test_unos_ajustes_que_no_se_leen_no_se_pierden_al_salir(arrancar, ilegibles, caplog):
@@ -880,7 +873,7 @@ def test_salir_con_algo_a_medio_escribir_lo_guarda_y_no_reaparece(
     assert vistos == []
     # Nada de lo que llegue tarde lo vuelve a enseñar.
     darchenco.mostrar()
-    darchenco.aplicar(replace(darchenco.ajustes, tamano=2))
+    darchenco.aplicar(replace(darchenco.ajustes, tamano=3))
     assert not darchenco.ventana.isVisible() and not darchenco.temporizador.isActive()
 
 
