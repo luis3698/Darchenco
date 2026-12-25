@@ -19,7 +19,9 @@ class Raza:
 RAZAS: dict[str, Raza] = {
     raza.id: raza
     for raza in (
-        Raza("shiba", "Shiba", {"naranja": "Naranja"}, paseo=1.0, velocidad=1.0, sueno=1.0),
+        Raza("shiba", "Shiba",
+             {"naranja": "Naranja", "negro_y_fuego": "Negro y fuego", "crema": "Crema"},
+             paseo=1.0, velocidad=1.0, sueno=1.0),
     )
 }
 

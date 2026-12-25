@@ -22,14 +22,29 @@ PERRO = Piezas(
             "Y": "#ffd23e",  # chapa
             "G": "#a8e4f0",  # cristal de las gafas
         },
+        "negro_y_fuego": {
+            "k": "#130f1e", "K": "#1f1b2e", "L": "#fbe2b8", "P": "#c0682e", "C": "#e8a45c",
+            "1": "#1f1b2e", "2": "#2e2c44", "3": "#3f415c", "4": "#5a607e", "5": "#8a96b0",
+            "6": "#7a3a2a", "7": "#7a3a2a", "8": "#c0682e", "9": "#e8a45c", "0": "#e8a45c",
+            "a": "#c0682e", "b": "#e8a45c", "c": "#fbe2b8", "d": "#fffbea",
+            "p": "#ee6a78", "t": "#136a78", "T": "#2cc4b4", "Y": "#ffd23e", "G": "#a8e4f0",
+        },
+        "crema": {
+            "k": "#2b1a26", "K": "#7a4c44",
+            "1": "#b08064", "2": "#d6a880", "3": "#efcfa2", "4": "#fae4bc", "5": "#fffbea",
+            "a": "#c49c88", "b": "#ecd4bc", "c": "#fff4e0", "d": "#fffbea",
+            "p": "#ee7a84", "t": "#136a78", "T": "#2cc4b4", "Y": "#ffd23e", "G": "#a8e4f0",
+        },
     },
-    pelajes={"base": "12345", "claro": "bcccd"},
-    pelajes_lejanos={"base": "11122", "claro": "aabbc"},
+    pelajes={"base": "12345", "claro": "bcccd", "fuego": "67890"},
+    pelajes_lejanos={"base": "11122", "claro": "aabbc", "fuego": "66677"},
     cabeza=Cabeza(
         ancho=26, alto=24,
         cuerpo=Cuerpo(
             formas=((12, 12.5, 10.8, 8.4), (11, 16.2, 11, 6.6), (18.7, 17.8, 5.6, 4.6)),
-            manchas=(("claro", ((-2, 16), (4, 15), (8, 17), (11, 17), (14, 15.5), (16, 14.5),
+            manchas=(("fuego", ((-2, 15), (4, 14), (8, 16), (11, 16), (14, 14.5), (16, 13.5),
+                                (17, 12), (26, 12), (26, 26), (-2, 26))),
+                     ("claro", ((-2, 16), (4, 15), (8, 17), (11, 17), (14, 15.5), (16, 14.5),
                                 (17, 13), (26, 13), (26, 26), (-2, 26))),)),
         orejas={
             "normal": (
@@ -59,11 +74,11 @@ PERRO = Piezas(
                 manchas=(("claro", (0.2, -5.4, 5.2, 5.4)),),
                 surcos=(((-1.5, 2),) + espiral(0, -5, 130, 430, 3.9, 1.2),)),
     delantera=Pata(radios=(3.6, 2.6, 2.0, 2.0), huesos=(5.4, 5.2), tobillo=(-0.4, -2), codo=1,
-                   manchas=(("pie", "claro", (0, 0, 4, 4)),)),
+                   manchas=(("pie", "fuego", (-1, -4, 5, 5)), ("pie", "claro", (0, 0, 4, 4)))),
     trasera=Pata(radios=(5.4, 3.2, 1.9, 1.9), huesos=(5.2, 4.6), tobillo=(-2.2, -4.2), codo=-1,
-                 manchas=(("pie", "claro", (0, 0, 4, 4)),)),
+                 manchas=(("pie", "fuego", (-1, -4, 5, 5)), ("pie", "claro", (0, 0, 4, 4)))),
     alcance=1.0,
-    borde_claro="345cd",
+    borde_claro="345890cd",
     posturas={
         "de_pie": Postura(
             tronco=Cuerpo(
