@@ -245,6 +245,22 @@ def test_latencia_no_vuelve_hasta_acabar_de_hablar():
     assert altavoz.sonado and not altavoz.hablando
 
 
+def test_latencia_un_final_sin_sonido_no_acorta_la_espera(monkeypatch):
+    monkeypatch.setattr(pruebas, "MARGEN_ALTAVOZ", 0.05)
+
+    class Altavoz(AltavozFalso):
+        def reproducir(self, pcm):
+            super().reproducir(pcm)
+            threading.Timer(0.3, self.acabar).start()
+            return 1.0
+
+    altavoz = Altavoz()
+    _, medida = pruebas.contestar_midiendo(
+        Oida(b"", 0, 0), lambda a: "Hola", CerebroFalso(["Una frase larga. ", "..."]),
+        lambda t: b"" if t == "..." else bytes(SEGUNDO), altavoz, lambda t: None)
+    assert medida and len(altavoz.sonado) == 1 and not altavoz.hablando
+
+
 # --- Decisiones de la charla ---
 
 @pytest.mark.parametrize("texto, ocupado, en_ventana, accion", [
@@ -501,7 +517,23 @@ def test_evaluar_nombre_cuenta_por_modelo(programa, tmp_path, capsys):
         "frase 8", "frase 9", "frase 17", "frase 18", "frase 19"]
     salida = capsys.readouterr().out
     assert "Nombre reconocido: 8 de 10" in salida and "Activaciones falsas: 3 de 10" in salida
-    assert "Meta no cumplida" in salida and "Meta cumplida" in salida
+    assert "Meta de reconocimiento no cumplida" in salida
+    assert "Meta de reconocimiento cumplida" in salida
+    assert salida.count("Atención") == 1
+
+
+def test_evaluar_nombre_avisa_de_las_falsas_aunque_acierte_todo(programa, tmp_path, capsys):
+    grabaciones = []
+    for i in range(20):
+        ruta = tmp_path / f"{i}.wav"
+        texto = "Darchenco, hola" if i < 16 else "Marchena"
+        probar.guardar_wav(ruta, dicho_por_luis(texto))
+        grabaciones.append((f"frase {i}", i < 10, ruta))
+    resultados = probar.evaluar_nombre(grabaciones)
+    assert all((r["aciertos"], r["falsas"]) == (10, 6) for r in resultados.values())
+    salida = capsys.readouterr().out
+    assert salida.count("Meta de reconocimiento cumplida") == 2
+    assert salida.count("Atención: se activó 6 veces sin que lo llamaras") == 2
 
 
 def test_nombre_graba_cada_frase_y_deja_repetir(programa, monkeypatch, capsys):
@@ -527,14 +559,18 @@ def test_nombre_graba_cada_frase_y_deja_repetir(programa, monkeypatch, capsys):
 NOMBRADO, TOS = "Soy Darchenco", "Ejem"
 
 
-@pytest.mark.parametrize("con, sin, valida, cumplida, mensaje", [
-    ([], [NOMBRADO] * 10, True, True, "Meta cumplida"),
-    ([TOS], [NOMBRADO], True, True, "Meta cumplida"),
-    ([NOMBRADO, TOS], [NOMBRADO] * 10, True, False, "Meta no cumplida"),
-    ([], [], False, None, "Prueba no válida, repítela"),
-    ([], [TOS], False, None, "Prueba no válida, repítela"),
+@pytest.mark.parametrize("con, sin, valida, debil, cumplida, mensaje", [
+    ([], [NOMBRADO] * 10, True, False, True,
+     "Meta cumplida (con cancelación: 0 de 10; sin cancelación: 10 de 10)"),
+    ([], [NOMBRADO] * 5, True, False, True, "sin cancelación: 5 de 10"),
+    ([TOS], [NOMBRADO] * 4, True, True, True, "sin cancelación: 4 de 10"),
+    ([NOMBRADO, TOS], [NOMBRADO] * 10, True, False, False,
+     "Meta no cumplida (con cancelación: 1 de 10; sin cancelación: 10 de 10)"),
+    ([], [], False, False, None, "ni sin cancelación"),
+    ([], [TOS], False, False, None, "ni sin cancelación"),
+    ([NOMBRADO], [], False, False, None, "se activó 1 vez"),
 ])
-def test_eco(programa, monkeypatch, capsys, con, sin, valida, cumplida, mensaje):
+def test_eco(programa, monkeypatch, capsys, con, sin, valida, debil, cumplida, mensaje):
     class AudioFalso(AltavozFalso):
         def __init__(self, entrada, eco):
             super().__init__()
@@ -567,29 +603,33 @@ def test_eco(programa, monkeypatch, capsys, con, sin, valida, cumplida, mensaje)
                                  "activaciones": textos.count(NOMBRADO)}
     salida = capsys.readouterr().out
     assert mensaje in salida
-    assert valida or "Meta" not in salida
+    assert valida or ("Meta" not in salida and "Prueba no válida" in salida)
+    assert cifras["prueba_debil"] is debil and ("Prueba débil" in salida) is debil
 
 
 @pytest.mark.parametrize("buenas, cumplida", [(9, True), (8, False)])
 def test_latencia_cuenta_las_que_llegan_a_tiempo(programa, monkeypatch, capsys, buenas, cumplida):
     totales = [2.0] * buenas + [4.0] * (10 - buenas)
-    # La primera pregunta no se entiende: se repite y no cuenta.
+    llegadas = [None]  # la primera vez no se oye nada; la segunda no se entiende
     medidas = [None, *(Medida(0.6, 0.6, 0.6, 0.1, total - 1.9, total) for total in totales)]
     monkeypatch.setattr(probar, "cliente_ollama", nullcontext)
     monkeypatch.setattr(probar, "preparar", lambda args, cliente: (
         probar.Oido(args.modelo), probar.cargar_voz(args.voz)))
     monkeypatch.setattr(probar, "Audio", lambda entrada, eco: nullcontext())
     monkeypatch.setattr(probar, "escuchar", lambda audio: nullcontext(
-        SimpleNamespace(esperar_frase=lambda plazo: Oida(b"", 0, 0))))
+        SimpleNamespace(esperar_frase=lambda plazo: llegadas.pop(0) if llegadas
+                        else Oida(b"", 0, 0))))
     monkeypatch.setattr(pruebas, "contestar_midiendo",
                         lambda *_: ("Hola", medidas.pop(0)))
     assert probar.main(["latencia"]) == 0
     cifras = leer_cifras(programa, "latencia-base")
     assert (cifras["a_tiempo"], cifras["meta_cumplida"]) == (buenas, cumplida)
+    assert cifras["completa"] is True and cifras["repetidas"] == 2
     assert [m["total"] for m in cifras["medidas"]] == totales
     assert cifras["medias"]["total"] == pytest.approx(sum(totales) / 10)
     salida = capsys.readouterr().out
     assert f"En 3 s o menos: {buenas} de 10" in salida
+    assert "Preguntas repetidas: 2" in salida
     assert ("Meta cumplida" if cumplida else "Meta no cumplida") in salida
 
 
@@ -605,6 +645,28 @@ def test_errores_sin_traza(monkeypatch, capsys, error, codigo):
     assert probar.main(["charla"]) == codigo
     salida = capsys.readouterr()
     assert (str(error) or "interrumpida") in salida.out and "Traceback" not in salida.err
+
+
+def test_latencia_interrumpida_guarda_lo_medido(programa, monkeypatch, capsys):
+    medidas = [Medida(0.6, 0.6, 0.6, 0.1, 0.1, 2.0)] * 3
+
+    def contestar(*_):
+        if not medidas:
+            raise KeyboardInterrupt
+        return "Hola", medidas.pop()
+
+    monkeypatch.setattr(probar, "cliente_ollama", nullcontext)
+    monkeypatch.setattr(probar, "preparar", lambda args, cliente: (
+        probar.Oido(args.modelo), probar.cargar_voz(args.voz)))
+    monkeypatch.setattr(probar, "Audio", lambda entrada, eco: nullcontext())
+    monkeypatch.setattr(probar, "escuchar", lambda audio: nullcontext(
+        SimpleNamespace(esperar_frase=lambda plazo: Oida(b"", 0, 0))))
+    monkeypatch.setattr(pruebas, "contestar_midiendo", contestar)
+    assert probar.main(["latencia"]) == 0
+    cifras = leer_cifras(programa, "latencia-base")
+    assert len(cifras["medidas"]) == 3
+    assert cifras["completa"] is False and cifras["meta_cumplida"] is None
+    assert "Meta" not in capsys.readouterr().out
 
 
 def test_guardar_cifras_sin_pisar_las_anteriores(programa, monkeypatch):

@@ -27,6 +27,7 @@ GRABACIONES = CARPETA / "grabaciones"
 VOCES = CARPETA / "modelos" / "voces"
 MODELOS_OIDO = ("base", "small")
 ESPERA_FRASE = 10.0  # segundos antes de ofrecer repetir
+MINIMO_ECO = 5       # activaciones sin cancelación para que la prueba de eco convenza
 COLA_ECO = 2.0       # segundos que se sigue escuchando tras cada frase
 
 AYUDA = """\
@@ -183,12 +184,25 @@ def marca_de_tiempo() -> str:
     return datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
 
-def guardar_cifras(orden: str, microfono: str, modelo: str, voz: str | None, cifras: dict) -> None:
+def veces(n: int) -> str:
+    return "1 vez" if n == 1 else f"{n} veces"
+
+
+def ruta_cifras(orden: str, modelo: str) -> Path:
     GRABACIONES.mkdir(exist_ok=True)
-    ruta = GRABACIONES / f"{orden}-{modelo.replace(' y ', '-')}-{marca_de_tiempo()}.json"
+    return GRABACIONES / f"{orden}-{modelo.replace(' y ', '-')}-{marca_de_tiempo()}.json"
+
+
+def escribir_cifras(ruta: Path, microfono: str, modelo: str, voz: str | None,
+                    cifras: dict) -> None:
     datos = {"fecha": datetime.now().isoformat(timespec="seconds"),
              "microfono": microfono, "modelo": modelo, "voz": voz, **cifras}
     ruta.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def guardar_cifras(orden: str, microfono: str, modelo: str, voz: str | None, cifras: dict) -> None:
+    ruta = ruta_cifras(orden, modelo)
+    escribir_cifras(ruta, microfono, modelo, voz, cifras)
     print(f"Cifras guardadas en {ruta}")
 
 
@@ -224,6 +238,7 @@ def nombre(args) -> None:
     carpeta = GRABACIONES / f"nombre-{marca_de_tiempo()}"
     print(f"Micrófono: {microfono}")
     print("Vas a leer 20 frases, de una en una, con tu voz normal.")
+    print("Las grabaciones se guardan solo en este PC.")
     input("Pulsa Intro para empezar. ")
     todas = FRASES_CON_NOMBRE + FRASES_SIN_NOMBRE
     grabaciones = []
@@ -271,7 +286,10 @@ def evaluar_nombre(grabaciones: list[tuple[str, bool, Path]]) -> dict[str, dict]
         print(f"  Tiempo por frase: {seg(media)}")
         for fallo in fallos:
             print(f"  Falló «{fallo['frase']}»: oyó «{fallo['oido']}»")
-        print(f"  {veredicto(cumplida)} (al menos 9 de 10)")
+        print(f"  Meta de reconocimiento {'cumplida' if cumplida else 'no cumplida'} "
+              "(al menos 9 de 10)")
+        if falsas:
+            print(f"  Atención: se activó {veces(falsas)} sin que lo llamaras")
         resultados[modelo] = {"aciertos": aciertos, "con_nombre": con, "falsas": falsas,
                               "sin_nombre": len(grabaciones) - con,
                               "segundos_por_frase": round(media, 3),
@@ -305,34 +323,53 @@ def eco(args) -> None:
         resultados[clave] = {"frases_oidas": len(textos), "activaciones": activaciones,
                              "textos": textos}
 
-    # Si sin cancelación no se activa, el micrófono no oía el altavoz: no demuestra nada.
-    prueba_valida = resultados["sin_cancelacion"]["activaciones"] > 0
+    con = resultados["con_cancelacion"]["activaciones"]
+    sin = resultados["sin_cancelacion"]["activaciones"]
+    # Si sin cancelación tampoco se activa, la cancelación no ha tenido nada que quitar.
+    prueba_valida = sin > 0
+    prueba_debil = 0 < sin < MINIMO_ECO
     cumplida = None
     if prueba_valida:
-        cumplida = pruebas.meta_eco(resultados["con_cancelacion"]["activaciones"])
-        print(f"\n{veredicto(cumplida)} (0 activaciones con cancelación)")
+        cumplida = pruebas.meta_eco(con)
+        print(f"\n{veredicto(cumplida)} (con cancelación: {con} de {len(audios)}; "
+              f"sin cancelación: {sin} de {len(audios)})")
+        if prueba_debil:
+            print("Prueba débil: sin cancelación se activó pocas veces, así que demuestra poco.")
+    elif con:
+        print(f"\nPrueba no válida, repítela: con cancelación se activó {veces(con)} "
+              "y sin ella ninguna.")
     else:
-        print("\nPrueba no válida, repítela. Sin cancelación tampoco oyó su nombre:\n"
-              "comprueba que las frases suenan por los altavoces y sube el volumen.")
+        print("\nPrueba no válida para juzgar la cancelación de eco.\n"
+              "A este volumen no se despierta solo ni sin cancelación: para el uso normal es "
+              "buena señal.\n"
+              "Si quieres probar la cancelación, sube el volumen y repítela; es opcional.\n"
+              "Si no oíste las frases, revisa los altavoces y repítela.")
     guardar_cifras("eco", microfono, args.modelo, args.voz,
                    {**resultados, "respuestas": len(audios), "meta_cumplida": cumplida,
-                    "prueba_valida": prueba_valida})
+                    "prueba_valida": prueba_valida, "prueba_debil": prueba_debil})
 
 
 def latencia(args) -> None:
     microfono = nombre_microfono(args.entrada)
     print(f"Micrófono: {microfono}")
     medidas = []
+    intentos = 0
     with cliente_ollama() as cliente:
         oido, voz = preparar(args, cliente)
         print("Todo caliente: a partir de ahora se mide.")
         input("Harás 10 preguntas, esperando cada respuesta. Pulsa Intro para empezar. ")
+        ruta = ruta_cifras("latencia", args.modelo)
+        print(f"Las cifras se guardan tras cada respuesta en {ruta}")
         with Audio(args.entrada, eco=True) as audio, escuchar(audio) as escucha:
+            def esperar(plazo: float) -> Oida | None:
+                nonlocal intentos
+                intentos += 1
+                return escucha.esperar_frase(plazo)
+
             for i, pregunta in enumerate(PREGUNTAS, 1):
                 medida = None
                 while medida is None:
-                    oida = pedir_frase(escucha.esperar_frase, f"{i} de {len(PREGUNTAS)}",
-                                       pregunta)
+                    oida = pedir_frase(esperar, f"{i} de {len(PREGUNTAS)}", pregunta)
                     texto, medida = pruebas.contestar_midiendo(
                         oida, oido.transcribir, partial(responder, cliente=cliente),
                         voz.sintetizar, audio, print)
@@ -342,20 +379,28 @@ def latencia(args) -> None:
                       f"transcripción {seg(medida.transcripcion)}, IA {seg(medida.ia)}, "
                       f"voz {seg(medida.voz)}, salida {seg(medida.salida)}")
                 medidas.append({"pregunta": pregunta, "oido": texto, **asdict(medida)})
+                cifras = cifras_latencia(medidas, intentos - len(medidas))
+                escribir_cifras(ruta, microfono, args.modelo, args.voz, cifras)
 
     print("\nMedia de cada parte:")
-    medias = {parte: sum(m[parte] for m in medidas) / len(medidas)
-              for parte in ("silencio", "transcripcion", "ia", "voz", "salida", "total")}
-    for parte, media in medias.items():
+    for parte, media in cifras["medias"].items():
         etiqueta = {"transcripcion": "transcripción", "ia": "IA"}.get(parte, parte)
         print(f"  {etiqueta}: {seg(media)}")
+    print(f"Preguntas repetidas: {cifras['repetidas']}")
+    print(f"En 3 s o menos: {cifras['a_tiempo']} de {len(medidas)}")
+    print(f"{veredicto(cifras['meta_cumplida'])} (al menos 9 de 10)")
+
+
+def cifras_latencia(medidas: list[dict], repetidas: int) -> dict:
+    """Las cifras hasta ahora; sin veredicto mientras falten preguntas."""
+    completa = len(medidas) == len(PREGUNTAS)
     buenas = pruebas.a_tiempo(m["total"] for m in medidas)
-    cumplida = pruebas.meta_nueve_de_diez(buenas, len(medidas))
-    print(f"En 3 s o menos: {buenas} de {len(medidas)}")
-    print(f"{veredicto(cumplida)} (al menos 9 de 10)")
-    guardar_cifras("latencia", microfono, args.modelo, args.voz,
-                   {"medidas": medidas, "medias": medias, "a_tiempo": buenas,
-                    "meta_cumplida": cumplida})
+    medias = {parte: sum(m[parte] for m in medidas) / len(medidas)
+              for parte in ("silencio", "transcripcion", "ia", "voz", "salida", "total")}
+    return {"completa": completa, "medidas": medidas, "repetidas": repetidas, "medias": medias,
+            "a_tiempo": buenas,
+            "meta_cumplida": (pruebas.meta_nueve_de_diez(buenas, len(medidas))
+                              if completa else None)}
 
 
 def charla(args) -> None:
@@ -367,7 +412,8 @@ def charla(args) -> None:
                                         audio, print)
             print("\nYa puedes hablar. Empieza con «Darchenco, ...».\n"
                   "Tras cada respuesta tienes 8 segundos para seguir sin decir su nombre.\n"
-                  "Para callarlo: «Darchenco, para». Para terminar: «Adiós, Darchenco».\n")
+                  "Para callarlo: «Darchenco, para».\n"
+                  "Para salir: di «Adiós, Darchenco» o pulsa Ctrl+C\n")
             try:
                 conversar(escucha, oido.transcribir, conversacion)
             finally:

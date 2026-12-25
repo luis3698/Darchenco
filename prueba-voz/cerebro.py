@@ -8,6 +8,7 @@ import httpx
 URL_OLLAMA = "http://127.0.0.1:11434"  # base_url del cliente que recibe `responder`
 MODELO = "dolphin3"
 NUM_CTX = 4096
+SIGUE_CARGADO = "30m"  # por defecto Ollama descarga el modelo a los 5 minutos
 INSTRUCCION = (
     "Te llamas Darchenco. Tu papel: un perrito shiba que ayuda a Luis en su PC, al estilo de "
     "Jarvis, eficiente, educado y con humor. Contesta siempre en español, sin emojis ni listas. "
@@ -43,6 +44,7 @@ def responder(mensajes: list[dict], cliente: httpx.Client) -> Iterator[str]:
         "model": MODELO,
         "messages": [{"role": "system", "content": INSTRUCCION}, *mensajes],
         "stream": True,
+        "keep_alive": SIGUE_CARGADO,
         "options": {"num_ctx": NUM_CTX},
     }
     try:

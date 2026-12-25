@@ -76,6 +76,7 @@ def test_sin_tools():
     assert cuerpo["model"] == "dolphin3"
     assert cuerpo["stream"] is True
     assert cuerpo["options"]["num_ctx"] == 4096
+    assert cuerpo["keep_alive"] == "30m"
     assert "tools" not in cuerpo
     assert cuerpo["messages"] == [{"role": "system", "content": INSTRUCCION}, *MENSAJES]
     assert MENSAJES == [{"role": "user", "content": "Hola"}]

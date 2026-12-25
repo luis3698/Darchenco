@@ -191,9 +191,10 @@ def contestar_midiendo(oida: Oida, transcribir, responder, sintetizar, audio, mo
     with closing(responder([{"role": "user", "content": pregunta}])) as trozos:
         for oracion in cortar_oraciones(trozos):
             pensada = reloj()
-            pcm = sintetizar(oracion)
-            if not pcm:
+            audio_oracion = sintetizar(oracion)
+            if not audio_oracion:
                 continue
+            pcm = audio_oracion
             sintetizada = reloj()
             instante = audio.reproducir(pcm)
             mostrar(f"  Darchenco: {oracion}")
