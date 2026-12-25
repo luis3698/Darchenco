@@ -4,14 +4,20 @@ import unicodedata
 
 from rapidfuzz import fuzz
 
-NOMBRE = "darchenco"
-UMBRAL = 75  # parecido mínimo (0 a 100) para darlo por dicho
+UMBRAL = 85  # parecido mínimo (0 a 100) para darlo por dicho
 
 
-def _normalizar(palabra: str) -> str:
-    """Minúsculas y sin acentos."""
+def _como_suena(palabra: str) -> str:
+    """Minúsculas, sin acentos y escrita según suena, para comparar por sonido."""
     descompuesta = unicodedata.normalize("NFKD", palabra.lower())
-    return "".join(c for c in descompuesta if not unicodedata.combining(c))
+    plana = "".join(c for c in descompuesta if not unicodedata.combining(c))
+    plana = plana.replace("sh", "ch")
+    plana = re.sub(r"c(?=[ei])", "s", plana)
+    # La "ch" es un sonido propio: su "c" no se toca.
+    return re.sub(r"qu|c(?!h)", "k", plana)
+
+
+NOMBRE = _como_suena("Darchenco")
 
 
 def _buscar(texto: str) -> list[tuple[int, int]]:
@@ -22,7 +28,7 @@ def _buscar(texto: str) -> list[tuple[int, int]]:
     for largo in (1, 2):
         for i in range(len(palabras) - largo + 1):
             grupo = palabras[i:i + largo]
-            unido = "".join(_normalizar(p.group()) for p in grupo)
+            unido = "".join(_como_suena(p.group()) for p in grupo)
             parecido = fuzz.ratio(unido, NOMBRE)
             if parecido >= UMBRAL:
                 candidatos.append((parecido, grupo[0].start(), grupo[-1].end()))
