@@ -42,7 +42,7 @@ Uso: uv run python -X utf8 probar.py ORDEN [opciones]
 
 Opciones:
   --entrada N          número del micrófono (por defecto, el de Windows)
-  --modelo base|small  modelo de oído (por defecto, small)
+  --modelo base|small  modelo de oído (por defecto, base)
   --voz NOMBRE         voz de Darchenco (por defecto, es_AR-daniela-high)
 """
 
@@ -144,14 +144,26 @@ def escuchar(audio: Audio) -> Escucha:
     return Escucha(audio, SileroVoiceActivityDetector())
 
 
-def pedir_frase(escucha: Escucha, titulo: str, frase: str) -> Oida:
-    """Enseña una frase y espera a que Luis la diga, las veces que haga falta."""
+def pedir_frase(esperar, titulo: str, frase: str) -> Oida:
+    """Enseña una frase y espera a que Luis la diga, las veces que haga falta.
+
+    `esperar` es `Escucha.esperar_frase` o `Escucha.esperar_frase_entera`.
+    """
     while True:
         print(f"\n{titulo}. Di: {frase}")
-        oida = escucha.esperar_frase(ESPERA_FRASE)
+        oida = esperar(ESPERA_FRASE)
         if oida:
             return oida
         input("  No te he oído. Pulsa Intro para repetirla (o Ctrl+C para salir). ")
+
+
+def grabar_frase(escucha: Escucha, titulo: str, frase: str) -> Oida:
+    """Graba una frase entera. No vuelve hasta que Luis pulsa Intro para la siguiente."""
+    while True:
+        oida = pedir_frase(escucha.esperar_frase_entera, titulo, frase)
+        orden = input("  Grabada. Pulsa Intro para seguir, o escribe r e Intro para repetirla: ")
+        if not orden.strip().lower().startswith("r"):
+            return oida
 
 
 def guardar_wav(ruta: Path, audio: bytes) -> None:
@@ -167,9 +179,13 @@ def leer_wav(ruta: Path) -> bytes:
         return archivo.readframes(archivo.getnframes())
 
 
+def marca_de_tiempo() -> str:
+    return datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+
+
 def guardar_cifras(orden: str, microfono: str, modelo: str, voz: str | None, cifras: dict) -> None:
     GRABACIONES.mkdir(exist_ok=True)
-    ruta = GRABACIONES / f"{orden}.json"
+    ruta = GRABACIONES / f"{orden}-{modelo.replace(' y ', '-')}-{marca_de_tiempo()}.json"
     datos = {"fecha": datetime.now().isoformat(timespec="seconds"),
              "microfono": microfono, "modelo": modelo, "voz": voz, **cifras}
     ruta.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -205,24 +221,24 @@ def voces(args) -> None:
 
 def nombre(args) -> None:
     microfono = nombre_microfono(args.entrada)
-    GRABACIONES.mkdir(exist_ok=True)
+    carpeta = GRABACIONES / f"nombre-{marca_de_tiempo()}"
     print(f"Micrófono: {microfono}")
-    print("Vas a leer 20 frases, de una en una, con tu voz normal y sin pausas largas.")
+    print("Vas a leer 20 frases, de una en una, con tu voz normal.")
     input("Pulsa Intro para empezar. ")
     todas = FRASES_CON_NOMBRE + FRASES_SIN_NOMBRE
     grabaciones = []
+    carpeta.mkdir(parents=True)
     with Audio(args.entrada, eco=True) as audio, escuchar(audio) as escucha:
         for i, frase in enumerate(todas):
-            oida = pedir_frase(escucha, f"{i + 1} de {len(todas)}", frase)
+            oida = grabar_frase(escucha, f"{i + 1} de {len(todas)}", frase)
             con_nombre = i < len(FRASES_CON_NOMBRE)
-            ruta = GRABACIONES / f"nombre-{i + 1:02}-{'con' if con_nombre else 'sin'}.wav"
+            ruta = carpeta / f"{i + 1:02}-{'con' if con_nombre else 'sin'}.wav"
             guardar_wav(ruta, oida.audio)
             grabaciones.append((frase, con_nombre, ruta))
-            print("  Grabada.")
     print("\nYa está, no hace falta que hables más. Evaluando las grabaciones...")
     resultados = evaluar_nombre(grabaciones)
     guardar_cifras("nombre", microfono, " y ".join(MODELOS_OIDO), None,
-                   {"resultados": resultados})
+                   {"grabaciones": carpeta.name, "resultados": resultados})
 
 
 def evaluar_nombre(grabaciones: list[tuple[str, bool, Path]]) -> dict[str, dict]:
@@ -289,12 +305,15 @@ def eco(args) -> None:
         resultados[clave] = {"frases_oidas": len(textos), "activaciones": activaciones,
                              "textos": textos}
 
-    cumplida = pruebas.meta_eco(resultados["con_cancelacion"]["activaciones"])
-    print(f"\n{veredicto(cumplida)} (0 activaciones con cancelación)")
-    prueba_valida = resultados["sin_cancelacion"]["frases_oidas"] > 0
-    if not prueba_valida:
-        print("Ojo: sin cancelación tampoco oyó nada, así que la prueba no demuestra nada.\n"
-              "Comprueba que se oían las frases, sube el volumen y repítela.")
+    # Si sin cancelación no se activa, el micrófono no oía el altavoz: no demuestra nada.
+    prueba_valida = resultados["sin_cancelacion"]["activaciones"] > 0
+    cumplida = None
+    if prueba_valida:
+        cumplida = pruebas.meta_eco(resultados["con_cancelacion"]["activaciones"])
+        print(f"\n{veredicto(cumplida)} (0 activaciones con cancelación)")
+    else:
+        print("\nPrueba no válida, repítela. Sin cancelación tampoco oyó su nombre:\n"
+              "comprueba que las frases suenan por los altavoces y sube el volumen.")
     guardar_cifras("eco", microfono, args.modelo, args.voz,
                    {**resultados, "respuestas": len(audios), "meta_cumplida": cumplida,
                     "prueba_valida": prueba_valida})
@@ -312,7 +331,8 @@ def latencia(args) -> None:
             for i, pregunta in enumerate(PREGUNTAS, 1):
                 medida = None
                 while medida is None:
-                    oida = pedir_frase(escucha, f"{i} de {len(PREGUNTAS)}", pregunta)
+                    oida = pedir_frase(escucha.esperar_frase, f"{i} de {len(PREGUNTAS)}",
+                                       pregunta)
                     texto, medida = pruebas.contestar_midiendo(
                         oida, oido.transcribir, partial(responder, cliente=cliente),
                         voz.sintetizar, audio, print)
@@ -394,12 +414,12 @@ def main(argumentos: list[str] | None = None) -> int:
     analizador = _Analizador()
     analizador.add_argument("orden", choices=ORDENES)
     analizador.add_argument("--entrada", type=int)
-    analizador.add_argument("--modelo", choices=MODELOS_OIDO, default="small")
+    analizador.add_argument("--modelo", choices=MODELOS_OIDO, default="base")
     analizador.add_argument("--voz", default="es_AR-daniela-high")
     args = analizador.parse_args(argumentos)
     try:
         ORDENES[args.orden](args)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):  # EOFError: Ctrl+Z o teclado cerrado
         print("\nPrueba interrumpida.")
     except CerebroNoDisponible as error:
         print(f"\n{error}. Comprueba que Ollama está abierto y repite la orden.")

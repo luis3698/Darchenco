@@ -5,6 +5,8 @@ import numpy as np
 from faster_whisper import WhisperModel
 
 MODELOS = Path(__file__).parent / "modelos"
+# El nombre en frases enteras: con la palabra suelta, `base` se lo comía a menudo.
+CONTEXTO = "Hola, Darchenco. ¿Cómo estás, Darchenco?"
 
 
 class Oido:
@@ -23,5 +25,5 @@ class Oido:
             return ""
         muestras = np.frombuffer(audio, np.int16).astype(np.float32) / 32768
         segmentos, _ = self._whisper.transcribe(muestras, language="es",
-                                                initial_prompt="Darchenco")
+                                                initial_prompt=CONTEXTO)
         return " ".join(segmento.text.strip() for segmento in segmentos).strip()

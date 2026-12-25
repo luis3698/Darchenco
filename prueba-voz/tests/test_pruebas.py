@@ -2,6 +2,8 @@
 import json
 import threading
 import time
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,7 +11,8 @@ import probar
 import pruebas
 from audio import AltavozNoDisponible, MicrofonoNoDisponible
 from cerebro import CerebroNoDisponible
-from pruebas import Accion, Conversacion, Escucha, Oida, decidir
+from nombre import contiene_nombre
+from pruebas import Accion, Conversacion, Escucha, Medida, Oida, decidir
 
 SEGUNDO = pruebas.BYTES_SEGUNDO
 
@@ -167,6 +170,21 @@ def test_esperar_frase_no_corta_a_quien_habla():
     assert recibido == [None]
 
 
+def test_una_pausa_no_parte_la_frase():
+    class Microfono:
+        """En tiempo real: dos mitades con 0,8 s de pausa y, después, silencio."""
+        bloques = [1] * 50 + [0] * 80 + [2] * 50
+
+        def leer(self):
+            time.sleep(0.01)
+            return bytes([self.bloques.pop(0) if self.bloques else 0]) * 320
+
+    with Escucha(Microfono(), DetectorFalso()) as escucha:
+        oida = escucha.esperar_frase_entera(3)
+        assert 1 in oida.audio and 2 in oida.audio
+        assert escucha.recoger() == []
+
+
 def test_esperar_fin_detecta_altavoz_atascado(monkeypatch):
     monkeypatch.setattr(pruebas, "MARGEN_ALTAVOZ", 0.05)
     altavoz = AltavozFalso()
@@ -214,6 +232,19 @@ def test_latencia_sin_respuesta_no_mide(texto, trozos):
     assert (oido, medida, altavoz.sonado) == (texto, None, [])
 
 
+def test_latencia_no_vuelve_hasta_acabar_de_hablar():
+    class Altavoz(AltavozFalso):
+        def reproducir(self, pcm):
+            super().reproducir(pcm)
+            threading.Timer(0.1, self.acabar).start()
+            return 1.0
+
+    altavoz = Altavoz()
+    pruebas.contestar_midiendo(Oida(b"", 0, 0), lambda a: "Hola", CerebroFalso(["Uno."]),
+                               lambda t: bytes(SEGUNDO), altavoz, lambda t: None)
+    assert altavoz.sonado and not altavoz.hablando
+
+
 # --- Decisiones de la charla ---
 
 @pytest.mark.parametrize("texto, ocupado, en_ventana, accion", [
@@ -254,6 +285,66 @@ def test_ventana_sin_nombre_y_su_caducidad():
         {"role": "user", "content": "¿qué hora es?"},
         {"role": "assistant", "content": "Las tres."},
         {"role": "user", "content": "Gracias"}]
+
+
+def test_la_ventana_cuenta_desde_que_acaba_de_hablar():
+    charla, altavoz, reloj, _ = nueva(CerebroFalso(["Las tres."], ["De nada."]))
+    charla.oir("Darchenco, ¿qué hora es?", 100)
+    hasta(lambda: altavoz.hablando)
+    reloj.ahora = 120  # la respuesta dura 20 s
+    altavoz.acabar()
+    hasta(lambda: not charla.ocupado)
+    assert charla.oir("Tarde", 128.1) is Accion.IGNORAR
+    turno_entero(charla, altavoz, "Gracias", 127.9)
+
+
+def test_callar_durante_la_ultima_oracion():
+    cerebro = CerebroFalso(["Las tres."])
+    charla, altavoz, _, dicho = nueva(cerebro)
+    charla.oir("Darchenco, ¿qué hora es?", 100)
+    hasta(lambda: dicho and cerebro.cerrados)
+    charla.esperar(0.1)  # ya no queda nada que pensar, pero sigue sonando
+    assert charla.oir("Darchenco, para.", 101) is Accion.CALLAR
+    assert not altavoz.hablando
+
+
+def test_no_pide_otra_respuesta_hasta_soltar_la_anterior():
+    seguir, pedidos = threading.Event(), []
+
+    def cerebro(mensajes):
+        pedidos.append(mensajes[-1]["content"])
+        seguir.wait(5)
+        yield "Vale."
+
+    charla, altavoz, *_ = nueva(cerebro)
+    charla.oir("Darchenco, uno", 100)
+    hasta(lambda: pedidos == ["uno"])
+    charla.oir("Darchenco, dos", 101)
+    charla.esperar(0.1)
+    assert pedidos == ["uno"]
+    seguir.set()
+    hasta(lambda: altavoz.hablando)
+    altavoz.acabar()
+    hasta(lambda: not charla.ocupado)
+    assert pedidos == ["uno", "dos"] and len(altavoz.sonado) == 1
+
+
+def test_al_callar_deja_de_leer_la_oracion_a_medias():
+    seguir, leidos = threading.Event(), []
+
+    def cerebro(mensajes):
+        for trozo in ("Érase ", "una ", "vez."):
+            leidos.append(trozo)
+            yield trozo
+            seguir.wait(5)
+
+    charla, *_ = nueva(cerebro)
+    charla.oir("Darchenco, un cuento", 100)
+    hasta(lambda: leidos)
+    charla.oir("Para", 101)
+    seguir.set()
+    charla.esperar(5)
+    assert leidos == ["Érase ", "una "]
 
 
 def test_no_atiende_sin_nombre_lo_que_empezo_mientras_hablaba():
@@ -355,21 +446,157 @@ def test_pedir_frase_ofrece_repetir(monkeypatch, capsys):
     preguntas = []
     monkeypatch.setattr("builtins.input", preguntas.append)
 
-    class EscuchaFalsa:
-        llegadas = [None, oida]
-
-        def esperar_frase(self, plazo):
-            return self.llegadas.pop(0)
-
-    assert probar.pedir_frase(EscuchaFalsa(), "1 de 20", "Hola") is oida
+    llegadas = [None, oida]
+    assert probar.pedir_frase(lambda plazo: llegadas.pop(0), "1 de 10", "Hola") is oida
     assert len(preguntas) == 1
     assert capsys.readouterr().out.count("Di: Hola") == 2
+
+
+@pytest.fixture
+def programa(monkeypatch, tmp_path):
+    """`probar` sin hardware ni modelos: cada audio lleva escrito el texto que contiene."""
+    class OidoFalso:
+        def __init__(self, modelo):
+            self.modelo = modelo
+
+        def transcribir(self, audio):
+            # "a|b" es lo que oyen base y small; sin barra, los dos oyen lo mismo.
+            textos = audio.decode().strip().split("|")
+            return textos[-1 if self.modelo == "small" else 0]
+
+    monkeypatch.setattr(probar, "GRABACIONES", tmp_path / "grabaciones")
+    monkeypatch.setattr(probar, "Oido", OidoFalso)
+    monkeypatch.setattr(probar, "cargar_voz",
+                        lambda nombre: SimpleNamespace(sintetizar=str.encode))
+    monkeypatch.setattr(probar, "nombre_microfono", lambda entrada: "Micro")
+    monkeypatch.setattr(probar, "COLA_ECO", 0)
+    monkeypatch.setattr("builtins.input", lambda texto="": "")
+    return tmp_path / "grabaciones"
+
+
+def leer_cifras(carpeta, orden: str) -> dict:
+    (ruta,) = carpeta.glob(f"{orden}-*.json")
+    return json.loads(ruta.read_text(encoding="utf-8"))
+
+
+def dicho_por_luis(texto: str) -> bytes:
+    audio = texto.encode()
+    return audio + b" " * (len(audio) % 2)  # muestras de 16 bits
+
+
+def test_evaluar_nombre_cuenta_por_modelo(programa, tmp_path, capsys):
+    con = ["Darchenco, hola"] * 8 + ["Hola|Darchenco, hola"] * 2
+    sin = ["Marchena"] * 7 + ["Darchenco|Marchena"] * 3
+    grabaciones = []
+    for i, texto in enumerate(con + sin):
+        ruta = tmp_path / f"{i}.wav"
+        probar.guardar_wav(ruta, dicho_por_luis(texto))
+        grabaciones.append((f"frase {i}", i < 10, ruta))
+
+    resultados = probar.evaluar_nombre(grabaciones)
+    cuenta = {modelo: (r["aciertos"], r["con_nombre"], r["falsas"], r["sin_nombre"],
+                       r["meta_cumplida"]) for modelo, r in resultados.items()}
+    assert cuenta == {"base": (8, 10, 3, 10, False), "small": (10, 10, 0, 10, True)}
+    assert [f["frase"] for f in resultados["base"]["fallos"]] == [
+        "frase 8", "frase 9", "frase 17", "frase 18", "frase 19"]
+    salida = capsys.readouterr().out
+    assert "Nombre reconocido: 8 de 10" in salida and "Activaciones falsas: 3 de 10" in salida
+    assert "Meta no cumplida" in salida and "Meta cumplida" in salida
+
+
+def test_nombre_graba_cada_frase_y_deja_repetir(programa, monkeypatch, capsys):
+    dichas = [f"{frase}" for frase in probar.FRASES_CON_NOMBRE + probar.FRASES_SIN_NOMBRE]
+    dichas.insert(2, "me he equivocado")  # la tercera sale mal y se repite
+    respuestas = ["", "", "", "r"]        # empezar, dos frases bien y repetir
+
+    class EscuchaFalsa:
+        def esperar_frase_entera(self, plazo):
+            return Oida(dicho_por_luis(dichas.pop(0)), 0, 0)
+
+    monkeypatch.setattr("builtins.input", lambda texto="": respuestas.pop(0) if respuestas else "")
+    monkeypatch.setattr(probar, "Audio", lambda entrada, eco: nullcontext())
+    monkeypatch.setattr(probar, "escuchar", lambda audio: nullcontext(EscuchaFalsa()))
+    assert probar.main(["nombre"]) == 0
+    cifras = leer_cifras(programa, "nombre-base-small")
+    for resultado in cifras["resultados"].values():
+        assert (resultado["aciertos"], resultado["falsas"]) == (10, 0)
+    nombres = sorted(r.name for r in (programa / cifras["grabaciones"]).iterdir())
+    assert len(nombres) == 20 and nombres[9:11] == ["10-con.wav", "11-sin.wav"]
+
+
+NOMBRADO, TOS = "Soy Darchenco", "Ejem"
+
+
+@pytest.mark.parametrize("con, sin, valida, cumplida, mensaje", [
+    ([], [NOMBRADO] * 10, True, True, "Meta cumplida"),
+    ([TOS], [NOMBRADO], True, True, "Meta cumplida"),
+    ([NOMBRADO, TOS], [NOMBRADO] * 10, True, False, "Meta no cumplida"),
+    ([], [], False, None, "Prueba no válida, repítela"),
+    ([], [TOS], False, None, "Prueba no válida, repítela"),
+])
+def test_eco(programa, monkeypatch, capsys, con, sin, valida, cumplida, mensaje):
+    class AudioFalso(AltavozFalso):
+        def __init__(self, entrada, eco):
+            super().__init__()
+            self.eco = eco
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def reproducir(self, pcm):
+            self.sonado.append(pcm)
+
+    class EscuchaFalsa:
+        def __init__(self, audio):
+            self.pendientes = [Oida(t.encode(), 0, 0) for t in (con if audio.eco else sin)]
+
+        def recoger(self):
+            llegadas, self.pendientes = self.pendientes, []
+            return llegadas
+
+    monkeypatch.setattr(probar, "Audio", AudioFalso)
+    monkeypatch.setattr(probar, "escuchar", lambda audio: nullcontext(EscuchaFalsa(audio)))
+    assert probar.main(["eco"]) == 0
+    cifras = leer_cifras(programa, "eco-base")
+    assert cifras["prueba_valida"] is valida and cifras["meta_cumplida"] is cumplida
+    for clave, textos in (("con_cancelacion", con), ("sin_cancelacion", sin)):
+        assert cifras[clave] == {"frases_oidas": len(textos), "textos": textos,
+                                 "activaciones": textos.count(NOMBRADO)}
+    salida = capsys.readouterr().out
+    assert mensaje in salida
+    assert valida or "Meta" not in salida
+
+
+@pytest.mark.parametrize("buenas, cumplida", [(9, True), (8, False)])
+def test_latencia_cuenta_las_que_llegan_a_tiempo(programa, monkeypatch, capsys, buenas, cumplida):
+    totales = [2.0] * buenas + [4.0] * (10 - buenas)
+    # La primera pregunta no se entiende: se repite y no cuenta.
+    medidas = [None, *(Medida(0.6, 0.6, 0.6, 0.1, total - 1.9, total) for total in totales)]
+    monkeypatch.setattr(probar, "cliente_ollama", nullcontext)
+    monkeypatch.setattr(probar, "preparar", lambda args, cliente: (
+        probar.Oido(args.modelo), probar.cargar_voz(args.voz)))
+    monkeypatch.setattr(probar, "Audio", lambda entrada, eco: nullcontext())
+    monkeypatch.setattr(probar, "escuchar", lambda audio: nullcontext(
+        SimpleNamespace(esperar_frase=lambda plazo: Oida(b"", 0, 0))))
+    monkeypatch.setattr(pruebas, "contestar_midiendo",
+                        lambda *_: ("Hola", medidas.pop(0)))
+    assert probar.main(["latencia"]) == 0
+    cifras = leer_cifras(programa, "latencia-base")
+    assert (cifras["a_tiempo"], cifras["meta_cumplida"]) == (buenas, cumplida)
+    assert [m["total"] for m in cifras["medidas"]] == totales
+    assert cifras["medias"]["total"] == pytest.approx(sum(totales) / 10)
+    salida = capsys.readouterr().out
+    assert f"En 3 s o menos: {buenas} de 10" in salida
+    assert ("Meta cumplida" if cumplida else "Meta no cumplida") in salida
 
 
 @pytest.mark.parametrize("error, codigo", [
     (MicrofonoNoDisponible("sin micro"), 1), (AltavozNoDisponible("sin altavoz"), 1),
     (CerebroNoDisponible("Ollama no está abierto"), 1), (RuntimeError("Falló"), 1),
-    (KeyboardInterrupt(), 0)])
+    (KeyboardInterrupt(), 0), (EOFError(), 0)])
 def test_errores_sin_traza(monkeypatch, capsys, error, codigo):
     def falla(args):
         raise error
@@ -380,16 +607,19 @@ def test_errores_sin_traza(monkeypatch, capsys, error, codigo):
     assert (str(error) or "interrumpida") in salida.out and "Traceback" not in salida.err
 
 
-def test_guardar_cifras(monkeypatch, tmp_path):
-    monkeypatch.setattr(probar, "GRABACIONES", tmp_path / "grabaciones")
-    probar.guardar_cifras("eco", "Micro", "small", "voz", {"activaciones": 0})
-    datos = json.loads((tmp_path / "grabaciones" / "eco.json").read_text(encoding="utf-8"))
+def test_guardar_cifras_sin_pisar_las_anteriores(programa, monkeypatch):
+    marcas = ["2026-01-01_10-00-00", "2026-01-01_10-00-01"]
+    monkeypatch.setattr(probar, "marca_de_tiempo", lambda: marcas.pop(0))
+    for activaciones in (0, 1):
+        probar.guardar_cifras("eco", "Micro", "small", "voz", {"activaciones": activaciones})
+    assert len(list(programa.iterdir())) == 2
+    ruta = programa / "eco-small-2026-01-01_10-00-00.json"
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
     assert datos.pop("fecha")
     assert datos == {"microfono": "Micro", "modelo": "small", "voz": "voz", "activaciones": 0}
 
 
 def test_frases_de_prueba():
-    from nombre import contiene_nombre
     assert len(probar.FRASES_CON_NOMBRE) == len(probar.FRASES_SIN_NOMBRE) == 10
     assert all(map(contiene_nombre, probar.FRASES_CON_NOMBRE + probar.FRASES_ECO))
     assert not any(map(contiene_nombre, probar.FRASES_SIN_NOMBRE))

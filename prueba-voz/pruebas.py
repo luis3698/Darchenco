@@ -15,10 +15,11 @@ from enum import Enum, auto
 from audio import FRECUENCIA, AltavozNoDisponible
 from cerebro import CerebroNoDisponible, cortar_oraciones
 from nombre import contiene_nombre, quitar_nombre
-from segmentador import PREVIO, SILENCIO_FINAL, UMBRAL_VOZ, Segmentador
+from segmentador import MAXIMO, PREVIO, SILENCIO_FINAL, UMBRAL_VOZ, Segmentador
 
 BYTES_SEGUNDO = FRECUENCIA * 2
 LATENCIA_MAXIMA = 3.0    # segundos hasta que empieza a hablar
+QUIETUD = 1.0            # silencio que da por terminada una frase dicha con pausas
 VENTANA = 8.0            # segundos en los que se le habla sin decir su nombre
 MAXIMO_HISTORIAL = 10    # mensajes
 MARGEN_ALTAVOZ = 2.0     # lo que puede retrasarse un audio antes de darlo por atascado
@@ -106,6 +107,18 @@ class Escucha:
             hablando = ahora - self.ultima_voz < SILENCIO_FINAL + 0.2
             if ahora - desde >= plazo and not hablando:
                 return None
+
+    def esperar_frase_entera(self, plazo: float) -> Oida | None:
+        """Como `esperar_frase`, pero une lo que siga hasta que haya un segundo de silencio."""
+        entera = self.esperar_frase(plazo)
+        while entera:
+            oida = self.siguiente(0.05)
+            ahora = self._reloj()
+            if oida:
+                entera = Oida(entera.audio + oida.audio, entera.inicio, oida.fin_voz)
+            elif ahora - self.ultima_voz >= QUIETUD or ahora - entera.inicio > MAXIMO:
+                break  # el tope evita quedarse aquí si hay una tele de fondo
+        return entera
 
     def procesar(self, bloque: bytes, ahora: float) -> Oida | None:
         """Reagrupa los bloques del micrófono al tamaño que pide el detector."""
