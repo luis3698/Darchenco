@@ -387,7 +387,7 @@ class Mascota:
         if ordenado:
             return  # no es un paseo: no acerca el siguiente salto
         self._paseos += 1
-        if self._paseos % PASEOS_POR_SALTO == 0:
+        if self._paseos >= PASEOS_POR_SALTO:  # pendiente hasta que haya algo cerca
             self._empezar_salto(superficies)
 
     # Saltos entre superficies
@@ -409,6 +409,7 @@ class Mascota:
             self.direccion = 1 if destino_x > self.x else -1
         self._salto = _Salto(self.x, self.y, destino_x, destino)
         self._superficie = None
+        self._paseos = 0
 
     def _saltar(self, dt: float, superficies: list[Superficie]) -> None:
         salto = self._salto

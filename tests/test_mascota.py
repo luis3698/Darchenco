@@ -162,6 +162,34 @@ def test_uno_de_cada_tres_paseos_acaba_en_salto():
         anterior = m.estado
     assert saltos >= 3 and paseos // 3 == saltos
 
+def test_el_salto_pendiente_se_da_al_primer_paseo_con_algo_cerca(monkeypatch):
+    estrecha = Superficie(7, 0, 200, 400)  # a un lado: desde casi todo el suelo queda lejos
+    andar = Mascota._andar
+    llegadas = []
+
+    def andar_y_anotar(m, dt, superficies):
+        andar(m, dt, superficies)
+        if m._destino is None:  # también los paseos de un solo fotograma
+            llegadas.append(m)
+
+    monkeypatch.setattr(Mascota, "_andar", andar_y_anotar)
+    aplazados = 0
+    for semilla in range(40):
+        m = Mascota(Ajustes(paseo="mucho", minutos_dormir=120), AREA, random.Random(semilla))
+        paseos = 0  # desde el último salto
+        for _ in range(30 * 600):
+            llegadas.clear()
+            m.avanzar(1 / 30, [SUELO, estrecha], AREA)
+            if llegadas:
+                paseos += 1
+                # Desde la ventana el suelo está debajo; desde el suelo, depende de dónde pare.
+                cerca = m.y < 1040 or m.x - 152 <= SALTO_MAXIMO * m.lado
+                assert (m.estado == Estado.SALTAR) == (paseos >= 3 and cerca), semilla
+                if m.estado == Estado.SALTAR:
+                    aplazados += paseos > 3
+                    paseos = 0
+    assert aplazados > 40
+
 def test_salto_en_arco():
     m = Mascota(Ajustes(paseo="mucho"), AREA, random.Random(4))
     hasta(m, Estado.SALTAR, (SUELO, VENTANA))
@@ -438,12 +466,14 @@ def test_ir_a_llega_y_mira_hacia_alli(perro, ocupado, x, llegada, direccion):
     hasta(perro, Estado.QUIETO)
     assert (perro.x, perro.direccion) == (llegada, direccion)
 
-def test_ir_a_con_prisa_tarda_menos():
+@pytest.mark.parametrize("raza", ["shiba", "husky"])
+def test_ir_a_con_prisa_tarda_menos(raza):
     tiempos = []
     for prisa in (1.0, 2.0):
-        m = Mascota(Ajustes(), AREA, random.Random(1))
-        m.ir_a(1560, prisa)
+        m = Mascota(Ajustes(raza=raza), AREA, random.Random(1))
+        m.ir_a(m.x + 600, prisa)
         tiempos.append(hasta(m, Estado.QUIETO))
+    assert tiempos[0] == pytest.approx(600 / (60 * RAZAS[raza].velocidad), rel=0.05)
     assert tiempos[1] == pytest.approx(tiempos[0] / 2, rel=0.1)
 
 def test_la_prisa_no_se_queda_para_el_paseo_siguiente(perro):
