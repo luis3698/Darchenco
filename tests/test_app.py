@@ -1,0 +1,689 @@
+import logging
+import os
+import subprocess
+import sys
+from dataclasses import replace
+from datetime import date
+from uuid import uuid4
+
+import pytest
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt, QTimer
+from PySide6.QtGui import QImage, QMouseEvent, QWheelEvent
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+
+from darchenco import ajustes as modulo_ajustes
+from darchenco import app, icono, panel, razas
+from darchenco.ajustes import Ajustes, cargar, guardar
+from darchenco.estados import Estado
+from darchenco.globo import Globo
+from darchenco.razas import Raza
+from darchenco.superficies import Rect, Ventana
+from darchenco.ventana import VentanaPerrito
+
+NAVIDAD, SAN_ESTEBAN = date(2026, 12, 25), date(2026, 12, 26)
+DOS_PERROS = {
+    raza.id: raza for raza in (
+        Raza("shiba", "Shiba", {"naranja": "Naranja", "negro": "Negro"}, 1.0, 1.0, 1.0),
+        Raza("pug", "Pug", {"crema": "Crema"}, 1.0, 1.0, 1.0),
+    )
+}
+
+
+def sin_verse(clase):
+    """La misma ventana, sin llegar a la pantalla y sin pedir nunca el foco."""
+    class SinVerse(clase):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.setAttribute(Qt.WA_DontShowOnScreen)
+            self.activaciones = 0
+
+        def activateWindow(self):
+            self.activaciones += 1
+    return SinVerse
+
+
+class PanelSinVerse(sin_verse(panel.Panel)):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.confirmacion.setAttribute(Qt.WA_DontShowOnScreen)
+
+
+class VentanaSinVerse(sin_verse(VentanaPerrito)):
+    """Apunta qué perro se le pone: los dibujos de algunos no existen aún."""
+
+    def __init__(self, *args):
+        self.perros = []
+        super().__init__(*args)
+
+    def poner_perro(self, raza, color):
+        self.perros.append((raza, color))
+        super().poner_perro("shiba", "naranja")
+
+
+class Mundo:
+    """Lo que rodea al programa: la hora, el día y lo que contesta Windows."""
+
+    def __init__(self):
+        self.ahora = 100.0
+        self.dia = NAVIDAD
+        self.ventanas = []
+        self.listados = 0
+        self.excluidas = set()
+        self.pantalla_completa = False
+
+    def listar_ventanas(self, excluir):
+        self.listados += 1
+        self.excluidas = excluir
+        if isinstance(self.ventanas, Exception):
+            raise self.ventanas
+        return self.ventanas
+
+    def hay_pantalla_completa(self, excluir):
+        if isinstance(self.pantalla_completa, Exception):
+            raise self.pantalla_completa
+        return self.pantalla_completa
+
+
+@pytest.fixture
+def mundo():
+    return Mundo()
+
+
+@pytest.fixture
+def arrancar(qapp, monkeypatch, tmp_path, mundo):
+    """Pone en marcha el programa sin enseñar nada en el escritorio."""
+    monkeypatch.setenv("DARCHENCO_DATOS", str(tmp_path))
+    monkeypatch.setattr(app, "nombre_servidor", lambda nombre=f"darchenco-{uuid4()}": nombre)
+    monkeypatch.setattr(app, "listar_ventanas", mundo.listar_ventanas)
+    monkeypatch.setattr(app, "hay_pantalla_completa", mundo.hay_pantalla_completa)
+    monkeypatch.setattr(app, "VentanaPerrito", VentanaSinVerse)
+    monkeypatch.setattr(app, "Globo", sin_verse(Globo))
+    monkeypatch.setattr(app, "Panel", PanelSinVerse)
+    monkeypatch.setattr(icono.Icono, "setVisible", lambda self, ver: None)
+    monkeypatch.setattr(icono.Icono, "hay_bandeja", lambda self: True)
+    abiertas = []
+
+    def arrancar(ajustes=None):
+        if ajustes:
+            guardar(ajustes)
+        a = app.Aplicacion([], reloj=lambda: mundo.ahora, hoy=lambda: mundo.dia)
+        abiertas.append(a)
+        a.preparar()
+        return a
+
+    yield arrancar
+    for a in abiertas:
+        a.cerrar()
+
+
+@pytest.fixture
+def darchenco(arrancar):
+    return arrancar()
+
+
+@pytest.fixture
+def dos_perros(monkeypatch):
+    for modulo in (razas, modulo_ajustes, panel):
+        monkeypatch.setattr(modulo, "RAZAS", DOS_PERROS)
+
+
+def pasar(a, mundo, segundos, dt=0.05):
+    for _ in range(round(segundos / dt)):
+        mundo.ahora += dt
+        a.paso()
+
+
+def textos(menu):
+    return [accion.text() for accion in menu.actions() if not accion.isSeparator()]
+
+
+def abrir_menu(a):
+    a.icono.menu.aboutToShow.emit()
+    return a.icono
+
+
+def raton(a, tipo, boton=Qt.LeftButton, pulsados=Qt.NoButton):
+    punto = QPointF(a.mascota.x, a.mascota.y - 20)
+    QApplication.sendEvent(a.ventana, QMouseEvent(
+        tipo, QPointF(a.ventana.mapFromGlobal(punto)), punto, boton, pulsados, Qt.NoModifier))
+
+
+# Menú
+
+
+def test_el_menu_tiene_todo_en_orden(darchenco):
+    menu = abrir_menu(darchenco).menu
+    assert textos(menu) == [
+        "Ocultar a Darchenco", "No molestar", "Dormir", "Ver animaciones",
+        "Micrófono (próximamente)", "Voz (próximamente)", "Permisos (próximamente)",
+        "Ajustes", "Salir"]
+    for accion in menu.actions():
+        assert accion.isEnabled() != accion.text().endswith("(próximamente)")
+
+
+def test_ver_animaciones_ofrece_todos_los_estados(darchenco):
+    acciones = darchenco.icono.animaciones.actions()
+    assert len(acciones) == len(Estado)
+    assert len({a.text() for a in acciones}) == len(Estado)
+    for accion, estado in zip(acciones, Estado):
+        accion.trigger()
+        assert darchenco.mascota.estado == estado
+
+
+def test_dormir_y_despertar(darchenco):
+    dormir = abrir_menu(darchenco).dormir
+    dormir.trigger()
+    assert darchenco.mascota.estado == Estado.DORMIR
+    abrir_menu(darchenco)
+    assert dormir.text() == "Despertar"
+    dormir.trigger()
+    assert darchenco.mascota.estado != Estado.DORMIR
+    abrir_menu(darchenco)
+    assert dormir.text() == "Dormir"
+
+
+def test_doble_clic_en_el_icono_oculta_y_muestra(darchenco):
+    darchenco.icono.activated.emit(QSystemTrayIcon.Trigger)
+    assert darchenco.ventana.isVisible()
+    darchenco.icono.activated.emit(QSystemTrayIcon.DoubleClick)
+    assert not darchenco.ventana.isVisible()
+    assert textos(abrir_menu(darchenco).menu)[0] == "Mostrar a Darchenco"
+    assert not darchenco.icono.dormir.isEnabled()
+    assert not darchenco.icono.animaciones.isEnabled()
+    darchenco.icono.activated.emit(QSystemTrayIcon.DoubleClick)
+    assert darchenco.ventana.isVisible()
+
+
+def test_boton_derecho_en_el_perrito_abre_el_menu(darchenco, monkeypatch):
+    sitios = []
+    monkeypatch.setattr(darchenco.icono.menu, "popup", sitios.append)
+    monkeypatch.setattr(darchenco.icono.menu, "activateWindow", lambda: None)
+    darchenco.ventana.menu_pedido.emit(QPoint(30, 40))
+    assert sitios == [QPoint(30, 40)]
+
+
+def test_la_cara_del_icono_se_lee_en_todos_los_tamanos(darchenco):
+    for lado in (16, 20, 24, 32, 48):
+        cara = darchenco.icono.icon().pixmap(lado, lado).toImage()
+        assert cara.width() == lado
+        opacos = sum(cara.pixelColor(x, y).alpha() > 128
+                     for x in range(lado) for y in range(lado))
+        assert opacos > lado * lado * 0.6
+
+
+def test_sin_bandeja_se_anota_y_el_perrito_sigue_a_la_vista(arrancar, monkeypatch, caplog):
+    monkeypatch.setattr(icono.Icono, "hay_bandeja", lambda self: False)
+    a = arrancar()
+    assert "bandeja" in caplog.text
+    a.ocultar()
+    a.poner_no_molestar(True)
+    assert a.ventana.isVisible()
+    abrir_menu(a)
+    assert not a.icono.ver.isEnabled()
+    assert not a.icono.no_molestar.isEnabled()
+    assert not a.icono.no_molestar.isChecked()
+
+
+# Ajustes
+
+
+@pytest.fixture
+def ajustes_abiertos(darchenco):
+    darchenco.abrir_ajustes()
+    return darchenco.panel
+
+
+def test_ajustes_se_abre_con_el_foco(darchenco):
+    darchenco.icono.ajustes.trigger()
+    assert darchenco.panel.isVisible()
+    assert darchenco.panel.activaciones == 1
+
+
+def test_cambiar_el_tamano_se_ve_y_se_guarda(darchenco, ajustes_abiertos):
+    ajustes_abiertos.tamano[2].click()
+    assert darchenco.mascota.lado == 96
+    assert darchenco.ventana.width() == 96
+    assert cargar().tamano == 2
+
+
+def test_todos_los_ajustes_del_perrito_se_guardan(darchenco, ajustes_abiertos):
+    p = ajustes_abiertos
+    p.velocidad.setValue(120)
+    p.paseo["mucho"].click()
+    p.minutos.setValue(25)
+    for casilla in (p.subir_ventanas, p.globo, p.esconder, p.caracter):
+        casilla.click()
+    p.nombre.setText("")
+    p.nombre.textEdited.emit("  Canela ")
+    assert cargar() == Ajustes(
+        velocidad=120, paseo="mucho", minutos_dormir=25, subir_ventanas=False, globo=False,
+        esconder_pantalla_completa=False, caracter=False, nombres={"shiba": "Canela"})
+    assert darchenco.mascota.ajustes == cargar()
+
+
+def test_el_panel_ensena_los_ajustes_guardados(arrancar):
+    a = arrancar(Ajustes(tamano=2, velocidad=90, paseo="poco", minutos_dormir=1,
+                         globo=False, nombres={"shiba": "Canela"}))
+    a.abrir_ajustes()
+    p = a.panel
+    assert p.tamano[2].isChecked() and p.paseo["poco"].isChecked()
+    assert (p.velocidad.value(), p.minutos.value(), p.minutos.text()) == (90, 1, "1 minuto")
+    assert not p.globo.isChecked() and p.subir_ventanas.isChecked()
+    assert p.nombre.text() == "Canela"
+    assert p.galeria.tarjetas["shiba"].isChecked()
+
+
+def test_escribir_el_nombre_no_pierde_los_espacios_ni_guarda_lo_que_no_se_ve(
+        darchenco, ajustes_abiertos):
+    nombre = ajustes_abiertos.nombre
+    nombre.setText("Don ")
+    nombre.textEdited.emit("Don ")
+    assert nombre.text() == "Don "  # aún falta por escribir
+    assert cargar().nombres == {"shiba": "Don"}
+    nombre.textEdited.emit("Don\u200d Pepe")
+    assert cargar().nombres == {"shiba": "Don Pepe"}
+    nombre.textEdited.emit("  ")
+    assert cargar().nombres == {}
+
+
+def test_elegir_perro_y_color_sin_moverlo(dos_perros, darchenco, ajustes_abiertos):
+    sitio = darchenco.mascota.x, darchenco.mascota.y
+    ajustes_abiertos.galeria.tarjetas["pug"].click()
+    assert darchenco.ventana.perros[-1] == ("pug", "crema")
+    assert darchenco.mascota.raza == "pug"
+    assert list(ajustes_abiertos.colores) == ["crema"]
+    ajustes_abiertos.galeria.tarjetas["shiba"].click()
+    ajustes_abiertos.colores["negro"].click()
+    assert darchenco.ventana.perros[-1] == ("shiba", "negro")
+    assert (cargar().raza, cargar().color) == ("shiba", "negro")
+    assert (darchenco.mascota.x, darchenco.mascota.y) == sitio
+
+
+def test_la_sorpresa_cambia_de_perro_a_medianoche(
+        dos_perros, darchenco, ajustes_abiertos, mundo):
+    p = ajustes_abiertos
+    p.sorpresa.click()
+    hoy = razas.raza_del_dia(NAVIDAD)
+    assert not p.galeria.isEnabled()
+    assert darchenco.ventana.perros[-1] == hoy and darchenco.mascota.raza == hoy[0]
+    puestos = len(darchenco.ventana.perros)
+    darchenco.cada_segundo()
+    assert len(darchenco.ventana.perros) == puestos
+    mundo.dia = SAN_ESTEBAN
+    darchenco.cada_segundo()
+    manana = razas.raza_del_dia(SAN_ESTEBAN)
+    assert manana != hoy
+    assert darchenco.ventana.perros[-1] == manana and darchenco.mascota.raza == manana[0]
+    assert p.galeria.tarjetas[manana[0]].isChecked()
+    p.sorpresa.click()
+    assert p.galeria.isEnabled()
+    assert darchenco.ventana.perros[-1] == ("shiba", "naranja")
+
+
+def test_la_sorpresa_cambia_tambien_estando_oculto(dos_perros, arrancar, mundo):
+    a = arrancar(Ajustes(perro_sorpresa=True))
+    a.ocultar()
+    mundo.dia = SAN_ESTEBAN
+    a.cada_segundo()
+    assert a.mascota.raza == razas.raza_del_dia(SAN_ESTEBAN)[0]
+    assert not a.ventana.isVisible()
+
+
+def test_restablecer_pide_confirmacion(arrancar):
+    a = arrancar(Ajustes(tamano=2, nombres={"shiba": "Canela"}))
+    a.abrir_ajustes()
+    caja = a.panel.confirmacion
+    a.panel.restablecer.click()
+    assert caja.isVisible()
+    caja.reject()  # Escape o la X
+    assert a.ajustes.tamano == 2 and cargar().tamano == 2
+    a.panel.restablecer.click()
+    a.panel.no_restablecer.click()
+    assert cargar().tamano == 2
+    a.panel.restablecer.click()
+    a.panel.si_restablecer.click()
+    assert a.ajustes == cargar() == Ajustes()
+    assert a.panel.tamano[3].isChecked() and a.panel.nombre.text() == ""
+
+
+def test_abrir_carpeta_de_datos(darchenco, ajustes_abiertos, monkeypatch, tmp_path):
+    abiertas = []
+    monkeypatch.setattr(app.QDesktopServices, "openUrl",
+                        lambda url: abiertas.append(url.toLocalFile()) or True)
+    ajustes_abiertos.carpeta.click()
+    assert [os.path.normpath(c) for c in abiertas] == [str(tmp_path)]
+
+
+def test_cerrar_los_ajustes_no_cierra_el_programa(darchenco, ajustes_abiertos, qapp):
+    ajustes_abiertos.close()
+    assert not qapp.quitOnLastWindowClosed()
+    assert darchenco.ventana.isVisible()
+
+
+def test_la_galeria_solo_se_mueve_a_la_vista(darchenco, ajustes_abiertos):
+    galeria = ajustes_abiertos.galeria
+    assert galeria.reloj.isActive()
+    ajustes_abiertos.close()
+    assert not galeria.reloj.isActive()
+
+
+def test_se_ve_donde_esta_el_teclado(ajustes_abiertos):
+    p = ajustes_abiertos
+    marco = p.findChild(panel.MarcoFoco)
+    assert not marco.isVisible()
+    p._marcar_foco(None, p.sorpresa)  # con el ratón
+    assert not marco.isVisible()
+    p.setAttribute(Qt.WA_KeyboardFocusChange)  # con el tabulador
+    p._marcar_foco(None, p.sorpresa)
+    assert marco.isVisible() and marco.widget() is p.sorpresa
+    p._marcar_foco(p.sorpresa, None)
+    assert not marco.isVisible()
+
+
+def test_el_tabulador_recorre_los_controles_en_orden(ajustes_abiertos):
+    p = ajustes_abiertos
+    control, orden = list(p.galeria.tarjetas.values())[-1], []
+    while control is not p.nombre:
+        if control.focusPolicy() & Qt.TabFocus:
+            orden.append(control)
+        control = control.nextInFocusChain()
+        assert len(orden) < 20
+    assert orden[1:] == list(p.colores.values())
+
+
+def test_la_rueda_no_cambia_ajustes(darchenco, ajustes_abiertos):
+    for control in (ajustes_abiertos.velocidad, ajustes_abiertos.minutos):
+        QApplication.sendEvent(control, QWheelEvent(
+            QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, 120), Qt.NoButton, Qt.NoModifier,
+            Qt.NoScrollPhase, False))
+    assert darchenco.ajustes == Ajustes()
+
+
+@pytest.mark.parametrize("cuantos", [1, 12])
+def test_el_panel_cabe_a_lo_ancho_con_cualquier_numero_de_perros(
+        monkeypatch, arrancar, cuantos):
+    muchas = {f"r{i}": Raza(f"r{i}", "Golden retriever", {"naranja": "Naranja"}, 1, 1, 1)
+              for i in range(cuantos - 1)}
+    muchas["shiba"] = DOS_PERROS["shiba"]
+    monkeypatch.setattr(panel, "RAZAS", muchas)
+    a = arrancar()
+    a.abrir_ajustes()
+    assert len(a.panel.galeria.tarjetas) == cuantos
+    assert a.panel.contenido.minimumSizeHint().width() <= a.panel.zona.viewport().width()
+    assert a.panel.height() <= a.panel.screen().availableGeometry().height()
+
+
+def test_si_no_se_puede_guardar_se_avisa_y_se_reintenta(
+        darchenco, ajustes_abiertos, monkeypatch):
+    def falla(_):
+        raise PermissionError
+    monkeypatch.setattr(app, "guardar", falla)
+    ajustes_abiertos.tamano[2].click()
+    assert darchenco.mascota.lado == 96
+    assert ajustes_abiertos.aviso.isVisible()
+    monkeypatch.setattr(app, "guardar", guardar)
+    darchenco.cada_segundo()
+    assert cargar().tamano == 2
+    assert not ajustes_abiertos.aviso.isVisible()
+
+
+# Esconderse
+
+
+def test_pantalla_completa_esconde_y_luego_muestra(darchenco, mundo):
+    mundo.pantalla_completa = True
+    darchenco.cada_segundo()
+    assert not darchenco.ventana.isVisible() and not darchenco.globo.isVisible()
+    mundo.pantalla_completa = False
+    darchenco.cada_segundo()
+    assert darchenco.ventana.isVisible()
+
+
+def test_oculto_a_mano_sigue_oculto_tras_la_pantalla_completa(darchenco, mundo):
+    darchenco.ocultar()
+    for completa in (True, False):
+        mundo.pantalla_completa = completa
+        darchenco.cada_segundo()
+        assert not darchenco.ventana.isVisible()
+
+
+def test_pantalla_completa_no_esconde_si_no_se_quiere(arrancar, mundo):
+    a = arrancar(Ajustes(esconder_pantalla_completa=False))
+    mundo.pantalla_completa = True
+    a.cada_segundo()
+    assert a.ventana.isVisible()
+
+
+def test_apagar_el_ajuste_en_pantalla_completa_lo_muestra(darchenco, mundo):
+    mundo.pantalla_completa = True
+    darchenco.cada_segundo()
+    darchenco.aplicar(replace(darchenco.ajustes, esconder_pantalla_completa=False))
+    assert darchenco.ventana.isVisible()
+
+
+def test_si_falla_la_consulta_de_pantalla_completa_no_se_queda_escondido(darchenco, mundo):
+    mundo.pantalla_completa = True
+    darchenco.cada_segundo()
+    mundo.pantalla_completa = OSError("no contesta")
+    darchenco.cada_segundo()
+    assert darchenco.ventana.isVisible()
+
+
+def test_no_molestar(darchenco):
+    no_molestar = darchenco.icono.no_molestar
+    no_molestar.trigger()
+    assert not darchenco.ventana.isVisible() and not darchenco.globo.isVisible()
+    abrir_menu(darchenco)
+    assert no_molestar.isChecked()
+    no_molestar.trigger()
+    assert darchenco.ventana.isVisible()
+    darchenco.ocultar()
+    darchenco.poner_no_molestar(True)
+    darchenco.poner_no_molestar(False)
+    assert not darchenco.ventana.isVisible()
+
+
+def test_mostrar_a_mano_termina_no_molestar(darchenco):
+    darchenco.poner_no_molestar(True)
+    darchenco.mostrar()
+    assert darchenco.ventana.isVisible()
+    abrir_menu(darchenco)
+    assert not darchenco.icono.no_molestar.isChecked()
+
+
+def test_oculto_no_da_pasos(darchenco):
+    assert darchenco.temporizador.isActive()
+    darchenco.ocultar()
+    assert not darchenco.temporizador.isActive()
+    assert darchenco.segundero.isActive()
+    darchenco.mostrar()
+    assert darchenco.temporizador.isActive()
+
+
+# Ritmo y pasos
+
+
+def test_ritmo_segun_lo_que_hace(darchenco, mundo):
+    def intervalo():
+        darchenco.paso()
+        return darchenco.temporizador.interval()
+
+    assert intervalo() == 100
+    darchenco.mascota.dormir()
+    assert intervalo() == 250
+    darchenco.mascota.mostrar(Estado.CAMINAR)
+    assert intervalo() == 33
+
+
+def test_si_se_cierra_su_ventana_dormido_cae_a_30_pasos(darchenco, mundo):
+    m = darchenco.mascota
+    mundo.ventanas = [Ventana(7, Rect(200, 500, 800, 300))]
+    m.agarrar()
+    m.mover(600, 480)
+    pasar(darchenco, mundo, 0.3)
+    m.soltar()
+    pasar(darchenco, mundo, 1)
+    assert m.y == 500
+    m.dormir()
+    pasar(darchenco, mundo, 0.1)
+    assert darchenco.temporizador.interval() == 250
+    mundo.ventanas = []
+    pasar(darchenco, mundo, 0.25, dt=0.25)
+    assert m.estado == Estado.CAER
+    assert darchenco.temporizador.interval() == 33
+
+
+def test_un_clic_despierta_y_se_ve_al_momento(darchenco, qtbot):
+    darchenco.mascota.dormir()
+    darchenco.paso()
+    raton(darchenco, QEvent.MouseButtonPress, pulsados=Qt.LeftButton)
+    raton(darchenco, QEvent.MouseButtonRelease)
+    qtbot.waitUntil(lambda: darchenco.temporizador.interval() == 33, timeout=200)
+    assert darchenco.mascota.estado != Estado.DORMIR
+
+
+def test_mira_las_ventanas_cada_200_ms(darchenco, mundo):
+    antes = mundo.listados
+    pasar(darchenco, mundo, 2, dt=0.04)
+    assert 9 <= mundo.listados - antes <= 10
+    assert mundo.excluidas >= {int(darchenco.ventana.winId()), int(darchenco.globo.winId())}
+
+
+def test_sin_subir_a_ventanas_no_las_mira(arrancar, mundo):
+    a = arrancar(Ajustes(subir_ventanas=False))
+    pasar(a, mundo, 1)
+    assert mundo.listados == 0
+
+
+def test_un_fallo_repetido_se_anota_una_vez_y_el_perrito_sigue(darchenco, mundo, caplog):
+    mundo.ventanas = OSError("no contesta")
+    darchenco.mascota.agarrar()
+    darchenco.mascota.mover(600, 100)
+    darchenco.mascota.soltar()
+    pasar(darchenco, mundo, 3)
+    assert darchenco.mascota.estado != Estado.CAER
+    assert caplog.text.count("no contesta") == 1
+
+
+def test_sigue_a_la_zona_visible_si_cambia_la_pantalla(darchenco, mundo, monkeypatch):
+    monkeypatch.setattr(darchenco, "_zona", lambda: QRect(0, 0, 1000, 600))
+    pasar(darchenco, mundo, 0.1)
+    assert darchenco.mascota.y == 600 and darchenco.mascota.x <= 1000
+
+
+# Globo
+
+
+@pytest.mark.parametrize("nombres, saludo", [
+    ({}, "¡Hola, Luis! Ya estoy aquí."),
+    ({"shiba": "Canela"}, "¡Hola, Luis! Soy Canela y ya estoy aquí."),
+    ({"pug": "Bruno"}, "¡Hola, Luis! Ya estoy aquí."),
+])
+def test_saluda_al_iniciar(dos_perros, arrancar, nombres, saludo):
+    a = arrancar(Ajustes(nombres=nombres))
+    assert a.globo.isVisible() and a.globo.texto == saludo
+
+
+def test_sin_globo_no_saluda(arrancar):
+    assert not arrancar(Ajustes(globo=False)).globo.isVisible()
+
+
+def test_quitar_el_globo_lo_esconde(darchenco):
+    darchenco.aplicar(replace(darchenco.ajustes, globo=False))
+    assert not darchenco.globo.isVisible()
+
+
+def test_el_globo_sigue_al_perrito_sin_durar_mas(darchenco, mundo):
+    x = darchenco.globo.x()
+    darchenco.mascota.agarrar()
+    darchenco.mascota.mover(darchenco.mascota.x - 100, 500)
+    pasar(darchenco, mundo, 1)
+    darchenco.mascota.mover(darchenco.mascota.x - 200, 500)
+    pasar(darchenco, mundo, 0.05)
+    assert darchenco.globo.x() == x - 300
+    assert darchenco.globo._cierre.interval() <= 3000 + 50
+
+
+# Arranque y cierre
+
+
+def test_otra_copia_termina_bien_y_la_primera_se_muestra(darchenco, qtbot):
+    darchenco.ocultar()
+    otra = app.Aplicacion([])
+    assert otra.iniciar() == 0
+    assert not hasattr(otra, "ventana")
+    qtbot.waitUntil(darchenco.ventana.isVisible, timeout=1000)
+
+
+def test_otra_copia_en_otro_proceso(darchenco, qtbot, tmp_path):
+    darchenco.ocultar()
+    codigo = ("import sys; from darchenco import app; "
+              f"app.nombre_servidor = lambda: {app.nombre_servidor()!r}; "
+              "sys.exit(app.Aplicacion(sys.argv).iniciar())")
+    # offscreen: si fallara, tampoco se vería nada.
+    otra = subprocess.run([sys.executable, "-c", codigo], timeout=20, check=False,
+                          env=os.environ | {"QT_QPA_PLATFORM": "offscreen"})
+    assert otra.returncode == 0
+    qtbot.waitUntil(darchenco.ventana.isVisible, timeout=1000)
+
+
+def test_una_copia_que_murio_de_golpe_no_impide_arrancar(arrancar):
+    codigo = ("import os; from PySide6.QtNetwork import QLocalServer; s = QLocalServer(); "
+              f"print(s.listen({app.nombre_servidor()!r}), flush=True); os._exit(1)")
+    copia = subprocess.run([sys.executable, "-c", codigo], capture_output=True, text=True,
+                           timeout=20, check=False)
+    assert (copia.stdout.strip(), copia.returncode) == ("True", 1)
+    a = arrancar()
+    assert a.ventana.isVisible() and a.servidor.isListening()
+
+
+def test_el_nombre_del_servidor_solo_lleva_el_usuario(monkeypatch):
+    monkeypatch.setattr(app, "getuser", lambda: "ana")
+    monkeypatch.delenv("DARCHENCO_DATOS", raising=False)
+    assert app.nombre_servidor() == "darchenco-ana"
+    monkeypatch.setenv("DARCHENCO_DATOS", r"C:\algo\privado")
+    assert app.nombre_servidor() == "darchenco-pruebas-ana"
+
+
+def test_salir_para_guarda_y_quita_el_icono(darchenco, monkeypatch, tmp_path, qtbot):
+    visto = []
+    monkeypatch.setattr(icono.Icono, "setVisible", lambda self, ver: visto.append(ver))
+    QTimer.singleShot(0, darchenco.icono.salir.trigger)
+    assert darchenco.qt.exec() == 0
+    assert not darchenco.temporizador.isActive() and not darchenco.segundero.isActive()
+    assert visto == [False]
+    assert (tmp_path / "ajustes.json").exists()
+    assert not darchenco.ventana.isVisible() and not darchenco.servidor.isListening()
+
+
+def test_el_registro_va_a_la_carpeta_y_no_crece_sin_fin(darchenco, tmp_path):
+    logging.getLogger("darchenco.prueba").warning("algo raro")
+    assert "algo raro" in (tmp_path / "registro.log").read_text("utf-8")
+    assert darchenco.archivo_registro.maxBytes == 1024 * 1024
+
+
+def test_un_error_inesperado_acaba_en_el_registro(darchenco, tmp_path):
+    try:
+        raise ValueError("inesperado")
+    except ValueError as error:
+        for _ in range(3):
+            darchenco.apuntar(error)
+    assert (tmp_path / "registro.log").read_text("utf-8").count("ValueError: inesperado") == 1
+
+
+def test_si_no_puede_arrancar_lo_anota_y_termina_con_error(arrancar, monkeypatch, tmp_path):
+    def falla(*_):
+        raise RuntimeError("sin dibujos")
+    a = app.Aplicacion([])
+    monkeypatch.setattr(app, "VentanaPerrito", falla)
+    assert a.iniciar() == 1
+    a.cerrar()
+    assert "sin dibujos" in (tmp_path / "registro.log").read_text("utf-8")
+
+
+def test_la_cara_se_recorta_de_su_propio_dibujo():
+    cara = icono.cara("shiba", "naranja", 26).toImage()
+    original = QImage(str(icono.DIBUJOS / "shiba" / "naranja" / "quieto.png"))
+    # Un píxel de la frente, opaco en los dos.
+    assert cara.pixelColor(12, 8).alpha() == 255
+    assert cara.pixelColor(12, 8) == original.pixelColor(32, 11)
