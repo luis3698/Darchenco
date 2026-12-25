@@ -1,0 +1,77 @@
+{
+  "quieto": {
+    "fotogramas": 4,
+    "ms": 350,
+    "repite": true
+  },
+  "parpadeo": {
+    "fotogramas": 3,
+    "ms": 70,
+    "repite": false
+  },
+  "mirar": {
+    "fotogramas": 4,
+    "ms": 600,
+    "repite": false
+  },
+  "caminar": {
+    "fotogramas": 8,
+    "ms": 90,
+    "repite": true
+  },
+  "saltar": {
+    "fotogramas": 2,
+    "ms": 180,
+    "repite": false
+  },
+  "caer": {
+    "fotogramas": 2,
+    "ms": 120,
+    "repite": true
+  },
+  "escuchar": {
+    "fotogramas": 2,
+    "ms": 500,
+    "repite": true
+  },
+  "pensar": {
+    "fotogramas": 4,
+    "ms": 400,
+    "repite": true
+  },
+  "hablar": {
+    "fotogramas": 4,
+    "ms": 110,
+    "repite": true
+  },
+  "feliz": {
+    "fotogramas": 4,
+    "ms": 110,
+    "repite": true
+  },
+  "confundido": {
+    "fotogramas": 2,
+    "ms": 450,
+    "repite": true
+  },
+  "dormir": {
+    "fotogramas": 4,
+    "ms": 600,
+    "repite": true
+  },
+  "gafitas": {
+    "fotogramas": 2,
+    "ms": 600,
+    "repite": true
+  },
+  "colgado": {
+    "fotogramas": 4,
+    "ms": 220,
+    "repite": true
+  },
+  "sentado": {
+    "fotogramas": 2,
+    "ms": 500,
+    "repite": true
+  }
+}
