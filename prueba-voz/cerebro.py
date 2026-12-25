@@ -1,0 +1,75 @@
+"""Pedir la respuesta a Dolphin3 por Ollama y cortarla en oraciones."""
+import json
+import re
+from collections.abc import Iterable, Iterator
+
+import httpx
+
+URL_OLLAMA = "http://127.0.0.1:11434"  # base_url del cliente que recibe `responder`
+MODELO = "dolphin3"
+NUM_CTX = 4096
+INSTRUCCION = (
+    "Eres Darchenco, un perrito shiba que asiste a Luis en su PC, al estilo de Jarvis: "
+    "eficiente, educado y con humor. Hablas siempre en español, en una o dos frases, "
+    "sin emojis ni listas."
+)
+
+# Solo con espacio detrás, para no partir "3.5".
+FIN_DE_ORACION = re.compile(r"(?<=[.?!…])\s+")
+
+
+class CerebroNoDisponible(Exception):
+    """Ollama no puede contestar; el mensaje dice por qué, en español."""
+
+
+def cortar_oraciones(trozos: Iterable[str]) -> Iterator[str]:
+    """Junta los fragmentos y entrega cada oración en cuanto se sabe que acabó."""
+    pendiente = ""
+    for trozo in trozos:
+        *acabadas, pendiente = FIN_DE_ORACION.split(pendiente + trozo)
+        for oracion in acabadas:
+            if oracion.strip():
+                yield oracion.strip()
+    if pendiente.strip():
+        yield pendiente.strip()
+
+
+def responder(mensajes: list[dict], cliente: httpx.Client) -> Iterator[str]:
+    """Fragmentos de la respuesta según los va generando Ollama.
+
+    `mensajes` lleva solo los turnos de usuario y asistente.
+    """
+    peticion = {
+        "model": MODELO,
+        "messages": [{"role": "system", "content": INSTRUCCION}, *mensajes],
+        "stream": True,
+        "options": {"num_ctx": NUM_CTX},
+    }
+    try:
+        with cliente.stream("POST", "/api/chat", json=peticion) as respuesta:
+            if respuesta.is_error:
+                respuesta.read()
+                raise CerebroNoDisponible(
+                    f"Ollama respondió con un error {respuesta.status_code}: "
+                    f"{_texto_del_error(respuesta)}")
+            for linea in respuesta.iter_lines():
+                if not linea:
+                    continue
+                datos = json.loads(linea)
+                if "error" in datos:
+                    raise CerebroNoDisponible(f"Ollama falló al contestar: {datos['error']}")
+                fragmento = datos.get("message", {}).get("content")
+                if fragmento:
+                    yield fragmento
+    except (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError) as error:
+        raise CerebroNoDisponible("Ollama no está abierto") from error
+    except httpx.HTTPError as error:
+        raise CerebroNoDisponible(f"Error al hablar con Ollama: {error}") from error
+
+
+def _texto_del_error(respuesta: httpx.Response) -> str:
+    """Lo que dice Ollama del fallo: el campo "error" o, si no es JSON, el cuerpo."""
+    try:
+        return respuesta.json()["error"]
+    except (ValueError, KeyError, TypeError):
+        return respuesta.text
