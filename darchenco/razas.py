@@ -41,7 +41,9 @@ RAZAS: dict[str, Raza] = {
         Raza("labrador", "Labrador",
              {"dorado": "Dorado", "chocolate": "Chocolate", "negro": "Negro"},
              paseo=1.2, velocidad=1.0, sueno=1.1),
-        # pastor_aleman
+        Raza("pastor_aleman", "Pastor alemán",
+             {"negro_y_fuego": "Negro y fuego", "negro": "Negro", "sable": "Sable"},
+             paseo=1.2, velocidad=1.2, sueno=0.7),
         Raza("rottweiler", "Rottweiler",
              {"negro_y_caoba": "Negro y caoba", "negro_y_fuego_claro": "Negro y fuego claro"},
              paseo=0.8, velocidad=0.9, sueno=1.1),
