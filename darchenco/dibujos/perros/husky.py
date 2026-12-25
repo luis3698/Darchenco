@@ -59,7 +59,8 @@ PERRO = Piezas(
     # Plumero: sube por detrás y cae hacia delante sobre el lomo.
     cola=Cuerpo(formas=cadena((1, 1, 2.8), (-2.4, -3.4, 3.8), (-3.2, -7, 4.3), (-0.4, -10, 4.2),
                               (4, -9.6, 3), (7, -6.4, 1.2)),
-                manchas=(("claro", ((1, -3), (0, -7), (2.4, -9), (1.4, -12), (3, -20), (12, -20), (12, -2))),),
+                manchas=(("claro", ((1, -3), (0, -7), (2.4, -9), (1.4, -12), (3, -20), (12, -20),
+                                    (12, -2))),),
                 mechones=((-6, -4), (-5, -9), (-2, -6), (0, -11))),
     delantera=Pata(radios=(3.8, 2.8, 2.2, 2.2), huesos=(5.4, 5.2), tobillo=(-0.4, -2), codo=1,
                    manchas=(("cadera", "claro", ((-20, 4), (-1, 2), (9, 0), (20, 0), (20, 30),
