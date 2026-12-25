@@ -12,11 +12,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from darchenco.dibujos.razas import RAZAS, Raza
+from darchenco.dibujos.piezas import PIEZAS, Bulto, Piezas
 from darchenco.estados import Estado
 
 LADO = 48
 SUELO = LADO - 2  # última fila de relleno; debajo solo va el borde
+EJE_AIRE = 24  # columna sobre la que se inclina el cuerpo en el aire
 CARPETA = Path(__file__).parent
 
 # --- Rasgos y símbolos comunes a todas las razas -----------------------------
@@ -98,20 +99,18 @@ def contorno(pieza):
     return borde | pieza
 
 
-def mover(pieza, dx, dy):
-    return {(x + dx, y + dy): letra for (x, y), letra in pieza.items()}
-
-
 def reflejar(filas):
     return [fila[::-1] for fila in filas]
 
 
-def ladear(pieza, k, cx, cy):
-    """Giro pequeño: sube o baja columnas enteras y luego corre filas, sin dejar huecos.
+def inclinar(pieza, k, cx):
+    """Sube o baja columnas enteras. Con `k` positivo baja el lado derecho."""
+    return {(x, y + round((x - cx) * k)): letra for (x, y), letra in pieza.items()}
 
-    Con `k` positivo baja el lado derecho.
-    """
-    pieza = {(x, y + round((x - cx) * k)): letra for (x, y), letra in pieza.items()}
+
+def ladear(pieza, k, cx, cy):
+    """Giro pequeño: inclina y luego corre filas enteras, sin dejar huecos."""
+    pieza = inclinar(pieza, k, cx)
     return {(x - round((y - cy) * k / 2), y): letra for (x, y), letra in pieza.items()}
 
 
@@ -121,33 +120,32 @@ def ladear_punto(x, y, k, cx, cy):
     return punto
 
 
-def pata(x, y, colores, dx=0, alza=0):
-    """Pata de 4 de ancho desde (x, y) hasta el suelo. `dx` adelanta el pie y `alza` lo levanta."""
+def pata(x, y, grosor, colores, dx=0, alza=0):
+    """Pata desde (x, y) hasta el suelo. `dx` adelanta el pie y `alza` lo levanta."""
     fin = SUELO - alza
     pierna, pie = colores
     dibujo = {}
     for fila in range(y, fin + 1):
-        px = x + round(dx * (fila - y) / (fin - y))
-        dibujo |= caja(px, fila, px + 3 + (fila > fin - 2), fila, pie if fila > fin - 3 else pierna)
+        px = x + round(dx * (fila - y) / max(fin - y, 1))
+        dibujo |= caja(px, fila, px + grosor - 1 + (fila > fin - 2), fila,
+                       pie if fila > fin - 3 else pierna)
     return dibujo
 
 
-def pata_suelta(x, y, colores, dx, dy):
-    """Pata de 4 de grueso en cualquier dirección, para cuando no pisa."""
-    pasos = max(abs(dx), abs(dy))
+def pata_suelta(x, y, grosor, colores, dx, dy):
+    """Pata en cualquier dirección, para cuando no pisa."""
+    pasos = max(abs(dx), abs(dy), 1)
     dibujo = {}
     for i in range(pasos + 1):
         px, py = x + round(dx * i / pasos), y + round(dy * i / pasos)
-        dibujo |= elipse(px, py, px + 3, py + 3, colores[i > pasos - 3])
+        dibujo |= elipse(px, py, px + grosor - 1, py + grosor - 1, colores[i > pasos - 3])
     return dibujo
 
 
-def collar(x, y):
-    """Collar que asoma bajo una cabeza puesta en (x, y)."""
-    if y + 20 > SUELO:
-        return {}  # tumbado no se ve
-    return unir(contorno(elipse(x + 3, y + 12, x + 16, y + 19, "R")),
-                contorno(caja(x + 11, y + 19, x + 12, y + 20, "Y")))
+def pintar_bulto(bulto: Bulto, dy=0):
+    relleno, manchas = ([elipse(x0, y0 + dy, x1, y1 + dy, letra) for x0, y0, x1, y1, letra in grupo]
+                        for grupo in (bulto.relleno, bulto.manchas))
+    return pintar(unir(*relleno), *manchas)
 
 
 # --- Posturas ----------------------------------------------------------------
@@ -155,124 +153,169 @@ def collar(x, y):
 class Perro:
     """Monta las piezas de una raza en las posturas comunes."""
 
-    def __init__(self, raza: Raza):
-        self.raza = raza
-
-    def cuerpo(self, postura, dy=0):
-        return self._tronco(self.raza.cuerpos[postura], dy)
-
-    @staticmethod
-    def _tronco(cuerpo, dy=0):
-        relleno, manchas = ([elipse(x0, y0 + dy, x1, y1 + dy, letra)
-                             for x0, y0, x1, y1, letra in grupo]
-                            for grupo in (cuerpo.relleno, cuerpo.manchas))
-        return pintar(unir(*relleno), *manchas)
+    def __init__(self, piezas: Piezas):
+        self.piezas = piezas
 
     def cabeza(self, x, y, ojos="abiertos", boca="cerrada", orejas=("normal", "normal"),
-               giro=0.0, gafas=None, cara=(0, 0)):
-        """Cabeza con collar y cara. `cara` desplaza los rasgos; `gafas`, el brillo del cristal."""
+               giro=0.0, gafas=None, mira=(0, 0), espejo=False, giro_collar=0.0):
+        """Cabeza con collar y cara.
+
+        `mira` desplaza los rasgos, `gafas` es el sitio del brillo del cristal y `espejo` la
+        vuelve hacia atrás. `giro_collar` lo ladea para que siga a una barbilla levantada.
+        """
+        piezas, cara = self.piezas, self.piezas.cara
+        cx, cy = x + cara.eje[0], y + cara.eje[1]
+
         def sitio(px, py):
-            return ladear_punto(x + px, y + py, giro, x + 11, y + 9)
+            return ladear_punto(x + px, y + py, giro, cx, cy)
 
         def rasgo(filas, rx, ry):
             """Pone un rasgo centrado en (rx, ry) de la cabeza, sin deformarlo al ladearla."""
-            px, py = sitio(rx + cara[0], ry + cara[1])
+            px, py = sitio(rx + mira[0], ry + mira[1])
             dibujo.update(mapa(filas, px - len(filas[0]) // 2, py))
 
-        fondo = ladear(mapa(self.raza.cabeza, x, y), giro, x + 11, y + 9)
-        for lado, forma in zip((4, 18), orejas):
-            filas = self.raza.orejas[forma]
-            ox, oy = sitio(lado, 1)
-            filas = filas if lado == 4 else reflejar(filas)
-            fondo = mapa(filas, ox - 3, oy + 1 - len(filas)) | fondo
-        dibujo = collar(x, y) | contorno(fondo)
+        fondo = ladear(mapa(piezas.cabeza, x, y), giro, cx, cy)
+        izquierda, derecha = (piezas.orejas[forma] for forma in orejas)
+        for filas, punto in zip((izquierda, reflejar(derecha)), cara.orejas):
+            ox, oy = sitio(*punto)
+            fondo = mapa(filas, ox - len(filas[0]) // 2, oy + 1 - len(filas)) | fondo
+        dibujo = self.collar(x, y, giro_collar) | contorno(fondo)
 
-        for rx in (9, 17):
-            if gafas is None:
-                rasgo(self.raza.ceja, rx, 4)
-                rasgo(OJOS[ojos], rx, 7)
-            else:
-                rasgo(CRISTAL, rx, 4)
-                rasgo(["WW"], rx + gafas, 5)
-                rasgo(OJOS["tras_gafas"], rx, 5)
-        if gafas is not None:
-            rasgo(["NNNN"], 4, 6)  # patilla
-            rasgo(["N"], 13, 6)    # puente
-        rasgo(NARIZ, 13, 10)
-        rasgo(BOCAS[boca], 13, 13)
+        if gafas is None:
+            for punto in cara.cejas:
+                rasgo(piezas.ceja, *punto)
+            for punto in cara.ojos:
+                rasgo(OJOS[ojos], *punto)
+        else:
+            for rx, ry in cara.ojos:
+                rasgo(CRISTAL, rx, ry - 3)
+                rasgo(["WW"], rx + gafas, ry - 2)
+                rasgo(OJOS["tras_gafas"], rx, ry - 2)
+            (ix, iy), (dx, _) = cara.ojos
+            rasgo(["NNNN"], ix - 5, iy - 1)  # patilla
+            for px in range(ix + 4, dx - 3):
+                rasgo(["N"], px, iy - 1)     # puente
+        rasgo(NARIZ, *cara.nariz)
+        rasgo(BOCAS[boca], *cara.boca)
+        if espejo:
+            return {(2 * cx - px, py): letra for (px, py), letra in dibujo.items()}
         return dibujo
+
+    def collar(self, x, y, giro=0.0):
+        """Collar que asoma bajo una cabeza puesta en (x, y)."""
+        cara = self.piezas.cara
+        cx, cy = x + cara.eje[0], y + cara.eje[1]
+        dx, dy, ancho, alto = cara.collar
+        x, y = x + dx, y + dy
+        if y + alto > SUELO:
+            return {}  # tumbado no se ve
+        banda = elipse(x, y, x + ancho - 1, y + alto - 1, "R")
+        px, py = ladear_punto(x + ancho // 2 + 1, y + alto - 1, giro, cx, cy)
+        return unir(contorno(ladear(banda, giro, cx, cy)),
+                    contorno(caja(px, py, px + 1, py + 1, "Y")))
 
     def cola(self, x, y, vaiven=0):
         """`vaiven` inclina la punta hacia los lados dejando fija la base."""
-        base = y + len(self.raza.cola) - 1
+        base = y + len(self.piezas.cola) - 1
         return contorno({(px + round(vaiven * (base - py) / 10), py): letra
-                         for (px, py), letra in mapa(self.raza.cola, x, y).items()})
+                         for (px, py), letra in mapa(self.piezas.cola, x, y).items()})
 
-    def de_pie(self, dy=0, pasos=((0, 0),) * 4, cola_dy=0, cabeza_dy=0, vaiven=0, **cara):
-        """A cuatro patas; `cara` va a `cabeza`.
+    def pata(self, postura, cual, avance=0, alza=0, dy=0):
+        """Pata apoyada en el suelo."""
+        x, y = postura.patas[cual]
+        alcance = self.piezas.alcance
+        return pata(x, y + dy, self.piezas.grosor_pata, self._pelo(cual),
+                    round(avance * alcance), round(alza * alcance))
+
+    def pata_suelta(self, postura, cual, pie, pelo=None, k=0.0):
+        """Pata en el aire; `pie` es (dx, dy) desde su nacimiento y `k`, lo inclinado del cuerpo."""
+        x, y = postura.patas[cual]
+        dx, dy = (round(d * self.piezas.alcance) for d in pie)
+        return pata_suelta(x, y + round((x - EJE_AIRE) * k), self.piezas.grosor_pata,
+                           pelo or self._pelo(cual), dx, dy)
+
+    def _pelo(self, cual):
+        return self.piezas.pelo_patas["lejana" if cual.endswith("lejana") else cual]
+
+    def de_pie(self, dy=0, pasos=((0, 0),) * 4, cola_dy=0, cabeza_dy=0, vaiven=0, **gesto):
+        """A cuatro patas; `gesto` va a `cabeza`.
 
         `pasos` es (avance, alzada) de: trasera cercana, delantera cercana, trasera lejana,
         delantera lejana.
         """
+        postura = self.piezas.posturas["de_pie"]
         tras, dela, tras_lejos, dela_lejos = pasos
-        color = self.raza.patas
-        return unir(contorno(pata(15, 36 + dy, color["lejana"], *tras_lejos)),
-                    contorno(pata(31, 36 + dy, color["lejana"], *dela_lejos)),
-                    contorno(unir(self.cuerpo("de_pie", dy),
-                                  pata(8, 38 + dy, color["trasera"], *tras),
-                                  pata(25, 37 + dy, color["delantera"], *dela))),
-                    self.cola(4, 17 + dy + cola_dy, vaiven),
-                    self.cabeza(21, 14 + dy + cabeza_dy, **cara))
+        (cola_x, cola_y), (cabeza_x, cabeza_y) = postura.cola, postura.cabeza
+        return unir(contorno(self.pata(postura, "trasera_lejana", *tras_lejos, dy)),
+                    contorno(self.pata(postura, "delantera_lejana", *dela_lejos, dy)),
+                    contorno(unir(pintar_bulto(postura.tronco, dy),
+                                  self.pata(postura, "trasera", *tras, dy),
+                                  self.pata(postura, "delantera", *dela, dy))),
+                    self.cola(cola_x, cola_y + dy + cola_dy, vaiven),
+                    self.cabeza(cabeza_x, cabeza_y + dy + cabeza_dy, **gesto))
 
-    def en_el_aire(self, k, delanteras, traseras, **cara):
+    def en_el_aire(self, k, delanteras, traseras, **gesto):
         """Estirado y sin suelo, con el morro hacia arriba si `k` es negativo.
 
         Cada pata, primero la cercana, es (dx, dy) del pie respecto a su nacimiento.
         """
-        color = self.raza.patas
-
-        def suelta(x, y, tipo, pie):
-            return pata_suelta(*ladear_punto(x, y, k, 24, 30), color[tipo], *pie)
-
-        cabeza_y = 11 + round(12 * k)
-        return unir(contorno(suelta(31, 29, "lejana", delanteras[1])),
-                    contorno(suelta(11, 30, "lejana", traseras[1])),
-                    contorno(unir(ladear(self.cuerpo("aire"), k, 24, 30),
-                                  suelta(28, 31, "delantera", delanteras[0]),
-                                  suelta(7, 30, "trasera", traseras[0]))),
-                    self.cola(2, 14 - round(18 * k)),
-                    self.cabeza(22, cabeza_y, **cara))
+        postura = self.piezas.posturas["aire"]
+        tronco = pintar_bulto(postura.tronco)
+        # La cola y la cabeza suben o bajan con el extremo del tronco al que van unidas.
+        columnas = [x for x, _ in tronco]
+        (cola_x, cola_y), (cabeza_x, cabeza_y) = postura.cola, postura.cabeza
+        cola_y += round((min(columnas) + 1 - EJE_AIRE) * k)
+        cabeza_y += round((max(columnas) - EJE_AIRE) * k)
+        return unir(contorno(self.pata_suelta(postura, "delantera_lejana", delanteras[1], k=k)),
+                    contorno(self.pata_suelta(postura, "trasera_lejana", traseras[1], k=k)),
+                    contorno(unir(inclinar(tronco, k, EJE_AIRE),
+                                  self.pata_suelta(postura, "delantera", delanteras[0], k=k),
+                                  self.pata_suelta(postura, "trasera", traseras[0], k=k))),
+                    self.cola(cola_x, cola_y),
+                    self.cabeza(cabeza_x, cabeza_y, **gesto))
 
     def tumbado(self, respira=0):
-        lomo = {p: letra for p, letra in self.cuerpo("dormido", -respira).items() if p[1] <= SUELO}
-        return unir(contorno(lomo), contorno(self._tronco(self.raza.rabo_dormido)),
-                    self.cabeza(23, 30, ojos="cerrados"))
+        postura = self.piezas.posturas["tumbado"]
+
+        def apoyar(pieza):
+            return contorno({p: letra for p, letra in pieza.items() if p[1] <= SUELO})
+
+        return unir(apoyar(pintar_bulto(postura.tronco, -respira)),
+                    apoyar(pintar_bulto(postura.rabo)),
+                    self.cabeza(*postura.cabeza, ojos="cerrados"))
 
     def en_vilo(self, k):
         """Cogido por el pellejo; `k` es la inclinación con la que se balancea."""
-        color = self.raza.patas["trasera"]
+        postura = self.piezas.posturas["en_vilo"]
+        x, y = postura.cabeza
+        pellejo = mapa(PELLEJO, x + self.piezas.cara.eje[0] - 3, y - 7)
+
+        pelo = self._pelo("trasera")  # de frente las cuatro se ven igual
 
         def balanceo(pieza):
-            return contorno({(x - round((y - 22) * k), y): letra
-                             for (x, y), letra in pieza.items()})
+            return contorno({(px - round((py - 22) * k), py): letra
+                             for (px, py), letra in pieza.items()})
 
-        return unir(balanceo(self._tronco(self.raza.rabo_colgando)),
-                    balanceo(unir(self.cuerpo("colgado"),
-                                  pata_suelta(16, 36, color, -1, 6),
-                                  pata_suelta(26, 36, color, 1, 6))),
-                    balanceo(pata_suelta(16, 26, color, -1, 6)),
-                    balanceo(pata_suelta(27, 26, color, 1, 6)),
-                    contorno(mapa(PELLEJO, 20, 1)),
-                    self.cabeza(12, 8, ojos="aburridos", boca="recta", cara=(-1, 0)),
-                    mapa(PELLEJO, 20, 1))
+        return unir(balanceo(pintar_bulto(postura.rabo)),
+                    balanceo(unir(pintar_bulto(postura.tronco),
+                                  self.pata_suelta(postura, "trasera", (-1, 6), pelo),
+                                  self.pata_suelta(postura, "trasera_lejana", (1, 6), pelo))),
+                    balanceo(self.pata_suelta(postura, "delantera", (-1, 6), pelo)),
+                    balanceo(self.pata_suelta(postura, "delantera_lejana", (1, 6), pelo)),
+                    contorno(pellejo),
+                    self.cabeza(x, y, ojos="aburridos", boca="recta", mira=(-1, 0)),
+                    pellejo)
 
     def sentado(self, vaiven=0, cabeza_dy=0):
-        color = self.raza.patas
-        return unir(contorno(pata(31, 36, color["lejana"])),
-                    self.cola(2, 26, vaiven),
-                    contorno(unir(self.cuerpo("sentado"), pata(27, 36, color["delantera"]))),
-                    contorno(caja(16, 44, 22, SUELO, color["trasera"][1])),
-                    self.cabeza(20, 11 + cabeza_dy))
+        postura = self.piezas.posturas["sentado"]
+        pie_x, pie_y = postura.patas["trasera"]
+        x, y = postura.cabeza
+        return unir(contorno(self.pata(postura, "delantera_lejana")),
+                    self.cola(*postura.cola, vaiven),
+                    contorno(unir(pintar_bulto(postura.tronco), self.pata(postura, "delantera"))),
+                    contorno(caja(pie_x, pie_y, pie_x + self.piezas.grosor_pata + 2, SUELO,
+                                  self._pelo("trasera")[1])),
+                    self.cabeza(x, y + cabeza_dy))
 
 
 # --- Estados: cada función devuelve los fotogramas de un perro ---------------
@@ -286,9 +329,8 @@ def parpadeo(perro):
 
 
 def mirar(perro):
-    atras = {(64 - x, y): letra for (x, y), letra in perro.cabeza(21, 14, cara=(1, 0)).items()}
-    return [perro.de_pie(cara=(2, 0)), perro.de_pie(cara=(2, -1)), perro.de_pie(),
-            unir(perro.de_pie(), atras)]
+    return [perro.de_pie(mira=(2, 0)), perro.de_pie(mira=(2, -1)), perro.de_pie(),
+            perro.de_pie(mira=(1, 0), espejo=True)]
 
 
 def caminar(perro):
@@ -319,7 +361,7 @@ def escuchar(perro):
 
 def pensar(perro):
     puntos = [contorno(caja(x, 2, x + 1, 3, "C")) for x in (26, 32, 38)]
-    return [unir(perro.de_pie(ojos="arriba", cara=(1, -1), boca="recta"), *puntos[:n])
+    return [unir(perro.de_pie(ojos="arriba", mira=(1, -1), boca="recta"), *puntos[:n])
             for n in range(4)]
 
 
@@ -334,7 +376,8 @@ def feliz(perro):
 
 
 def confundido(perro):
-    return [unir(perro.de_pie(giro=-0.22, orejas=("normal", "baja"), boca="torcida"),
+    return [unir(perro.de_pie(giro=-0.22, giro_collar=-0.22, boca="torcida",
+                             orejas=("normal", "baja")),
                  contorno(mapa(INTERROGACION, 7, y))) for y in (4, 5)]
 
 
@@ -386,9 +429,9 @@ def a_imagen(dibujo, paleta):
     return imagen
 
 
-def dibujar(raza, paleta):
+def dibujar(piezas, paleta):
     """Todas las tiras de una raza en un color: {estado: [fotogramas]}."""
-    perro = Perro(raza)
+    perro = Perro(piezas)
     return {estado: [a_imagen(dibujo, paleta) for dibujo in cuadros(perro)]
             for estado, (cuadros, _, _) in ANIMACIONES.items()}
 
@@ -488,8 +531,8 @@ def main():
     opciones.add_argument("--muestra", type=Path, metavar="RUTA.gif",
                           help="crea además un GIF animado y, al lado, una lámina PNG")
     ruta = opciones.parse_args().muestra
-    dibujos = {(nombre, color): dibujar(raza, paleta)
-               for nombre, raza in RAZAS.items() for color, paleta in raza.colores.items()}
+    dibujos = {(nombre, color): dibujar(piezas, paleta)
+               for nombre, piezas in PIEZAS.items() for color, paleta in piezas.colores.items()}
     guardar(dibujos)
     if ruta:
         hoja(dibujos).save(ruta.with_suffix(".png"))
