@@ -286,3 +286,60 @@ def test_atenderlo_reinicia_la_cuenta_para_dormir(perro, atender):
     assert perro.estado != Estado.DORMIR
     pasar(perro, 70)
     assert perro.estado == Estado.DORMIR
+
+@pytest.mark.parametrize("x, y, x_dentro, y_dentro", [
+    (-20, 300, 72, 300), (1930, 300, 1848, 300), (500, -5, 500, 0), (-900, -900, 72, 0),
+])
+def test_soltarlo_medio_fuera_de_la_pantalla_cae(perro, x, y, x_dentro, y_dentro):
+    perro.agarrar(); perro.mover(x, y)
+    pasar(perro, 0.1, (SUELO, VENTANA))
+    assert (perro.x, perro.y) == (x, y)
+    perro.soltar()
+    pasar(perro, 1 / 30, (SUELO, VENTANA))
+    assert perro.estado == Estado.CAER
+    assert perro.x == x_dentro and y_dentro < perro.y < y_dentro + 5
+    pasar(perro, 2, (SUELO, VENTANA))
+    assert perro.y == (400 if x_dentro == 500 else 1040)
+
+def test_soltarlo_bajo_el_suelo_lo_deja_en_el_suelo(perro):
+    perro.agarrar(); perro.mover(500, 1100); perro.soltar()
+    pasar(perro, 1 / 30)
+    assert (perro.estado, perro.x, perro.y) == (Estado.QUIETO, 500, 1040)
+
+def test_sin_subir_a_ventanas_solo_usa_el_suelo(perro):
+    dejar_en(perro, 300, 390, (SUELO, VENTANA))
+    assert perro.y == 400
+    perro.ajustes = Ajustes(subir_ventanas=False)
+    pasar(perro, 1 / 30, (SUELO, VENTANA))
+    assert perro.estado == Estado.CAER
+    pasar(perro, 2, (SUELO, VENTANA))
+    assert perro.y == 1040
+    dejar_en(perro, 300, 390, (SUELO, VENTANA))
+    assert perro.y == 1040
+
+def test_una_ventana_que_sube_lo_recoge_al_caer(perro):
+    perro.agarrar(); perro.mover(300, 390)
+    pasar(perro, 1 / 30, (SUELO, VENTANA))
+    perro.soltar()
+    pasar(perro, 1 / 30, (SUELO, Superficie(7, 100, 700, 350)))
+    assert perro.y == 350 and perro.estado == Estado.QUIETO
+
+def test_una_ventana_que_llega_de_lado_no_lo_recoge(perro):
+    perro.agarrar(); perro.mover(300, 390)
+    pasar(perro, 1 / 30, (SUELO, Superficie(7, 900, 1500, 400)))
+    perro.soltar()
+    pasar(perro, 1 / 30, (SUELO, Superficie(7, 100, 700, 350)))
+    assert perro.estado == Estado.CAER
+
+def test_dormido_sobre_una_ventana_que_se_cierra(perro):
+    dejar_en(perro, 300, 390, (SUELO, VENTANA))
+    perro.dormir()
+    pasar(perro, 1 / 30)
+    assert perro.estado == Estado.CAER
+    pasar(perro, 2)
+    assert (perro.estado, perro.y) == (Estado.DORMIR, 1040)
+
+def test_area_mas_estrecha_que_el_perrito(perro):
+    area = Rect(0, 0, 100, 1040)
+    pasar(perro, 60, (Superficie(0, 0, 100, 1040),), area)
+    assert (perro.x, perro.y) == (50, 1040)

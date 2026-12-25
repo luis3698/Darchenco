@@ -12,7 +12,7 @@ from math import sqrt
 from darchenco.ajustes import Ajustes
 from darchenco.estados import Estado
 from darchenco.razas import RAZAS
-from darchenco.superficies import Rect, Superficie, suelo
+from darchenco.superficies import ID_SUELO, Rect, Superficie, suelo
 
 LADO_DIBUJO = 48
 DT_MAXIMO = 0.1  # tras una suspensión no debe dar un salto enorme
@@ -75,6 +75,8 @@ class Mascota:
         self.raza: str = ajustes.raza
         self.direccion = 1
         self._azar = azar
+        self._area = area
+        self._previas: list[Superficie] = []  # las del fotograma anterior
         self._agarrado = False
         self._superficie: Superficie | None = suelo(area)  # None en el aire
         self._salto: _Salto | None = None
@@ -84,6 +86,11 @@ class Mascota:
         self._dormido = False
         self._sin_atencion = 0.0
         self._paseos = 0
+        self._destino: float | None = None  # hacia dónde pasea
+        self._reposado = 0.0
+        self._suerte_reposo = 0.0
+        self._gesto = Estado.QUIETO
+        self._resta_gesto = 0.0
         self.x: float = area.x + area.ancho / 2
         self.y: float = area.abajo
         self._empezar_reposo()
@@ -110,27 +117,32 @@ class Mascota:
 
     def avanzar(self, dt: float, superficies: list[Superficie], area: Rect) -> None:
         dt = min(max(dt, 0.0), DT_MAXIMO)
+        self._area = area
+        if not self.ajustes.subir_ventanas:
+            superficies = [s for s in superficies if s.id == ID_SUELO]
         self._descontar_mostrado(dt)
-        if self._agarrado:
-            return
-        self._sin_atencion += dt
+        if not self._agarrado:
+            self._sin_atencion += dt
+            self._moverse(dt, superficies)
+            self._mantener_en_el_area()
+        self._previas = superficies
+
+    def _moverse(self, dt: float, superficies: list[Superficie]) -> None:
         if self._salto:
-            self._saltar(dt, superficies, area)
+            self._saltar(dt, superficies)
         elif self._superficie:
             self._sostener(superficies)
         if self._superficie:
             self._decidir(dt, superficies)
         elif not self._salto:
             self._caer(dt, superficies)
-        self._mantener_en_el_area(area)
 
     # Lo que le hace el usuario
 
     def clic(self) -> None:
-        if self._dormido:
-            self._atender()
-        else:
-            self._atender()
+        dormia = self._dormido
+        self._atender()
+        if not dormia:
             self.mostrar(Estado.FELIZ, SEGUNDOS_CLIC)
 
     def acariciar(self) -> None:
@@ -149,10 +161,13 @@ class Mascota:
             self.x, self.y = x, y
 
     def soltar(self) -> None:
+        """Lo deja caer desde donde está, o desde el borde si asomaba fuera."""
         if self._agarrado:
             self._atender()
             self._agarrado = False
             self._velocidad_caida = 0.0
+            self.x = _centrar(self.x, self._area.x, self._area.derecha, self.lado)
+            self.y = max(self.y, self._area.y)
 
     def dormir(self) -> None:
         self._mostrado = None
@@ -195,11 +210,21 @@ class Mascota:
     def _caer(self, dt: float, superficies: list[Superficie]) -> None:
         self._velocidad_caida += GRAVEDAD * dt
         y = self.y + self._velocidad_caida * dt
-        alcanzadas = [s for s in superficies if s.x1 <= self.x <= s.x2 and self.y <= s.y <= y]
+        alcanzadas = [
+            s for s in superficies
+            if s.x1 <= self.x <= s.x2 and s.y <= y and self.y <= max(s.y, self._altura_previa(s))
+        ]
         if alcanzadas:
             self._posar(min(alcanzadas, key=lambda s: s.y))
         else:
             self.y = y
+
+    def _altura_previa(self, superficie: Superficie) -> float:
+        """La y que tenía bajo el perrito, para que lo recoja si sube mientras él cae."""
+        alturas = [
+            p.y for p in self._previas if p.id == superficie.id and p.x1 <= self.x <= p.x2
+        ]
+        return max(alturas, default=superficie.y)
 
     def _posar(self, superficie: Superficie) -> None:
         self._superficie = superficie
@@ -208,7 +233,8 @@ class Mascota:
         self.y = superficie.y
         self._empezar_reposo()
 
-    def _mantener_en_el_area(self, area: Rect) -> None:
+    def _mantener_en_el_area(self) -> None:
+        area = self._area
         if not (area.x <= self.x <= area.derecha and area.y <= self.y <= area.abajo):
             self._posar(suelo(area))
         self.x = _centrar(self.x, area.x, area.derecha, self.lado)
@@ -242,7 +268,7 @@ class Mascota:
             self._andar(dt, superficies)
 
     def _empezar_reposo(self) -> None:
-        self._destino: float | None = None
+        self._destino = None
         self._reposado = 0.0
         # Se guarda la suerte y no los segundos, para que un cambio de ajustes
         # o de raza valga también para el reposo que ya ha empezado.
@@ -286,7 +312,7 @@ class Mascota:
         self.x = destino
         self._empezar_reposo()
         self._paseos += 1
-        if self.ajustes.subir_ventanas and self._paseos % PASEOS_POR_SALTO == 0:
+        if self._paseos % PASEOS_POR_SALTO == 0:
             self._empezar_salto(superficies)
 
     # Saltos entre superficies
@@ -304,7 +330,7 @@ class Mascota:
         self._salto = _Salto(self.x, self.y, destino_x, destino)
         self._superficie = None
 
-    def _saltar(self, dt: float, superficies: list[Superficie], area: Rect) -> None:
+    def _saltar(self, dt: float, superficies: list[Superficie]) -> None:
         salto = self._salto
         seguido = _seguir(salto.destino, salto.destino_x, superficies)
         if seguido is None:
@@ -320,7 +346,7 @@ class Mascota:
         # Parábola que pasa por encima de los dos puntos, sin que la cabeza se
         # salga de la pantalla por arriba.
         techo = min(salto.origen_y, salto.destino.y)
-        cima = techo - max(0, min(self.lado, techo - self.lado - area.y))
+        cima = techo - max(0, min(self.lado, techo - self.lado - self._area.y))
         subida, bajada = sqrt(salto.origen_y - cima), sqrt(salto.destino.y - cima)
         self.x = salto.origen_x + (salto.destino_x - salto.origen_x) * avance
         self.y = cima + ((subida + bajada) * avance - subida) ** 2
