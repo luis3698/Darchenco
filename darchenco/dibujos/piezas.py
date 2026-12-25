@@ -146,7 +146,7 @@ def cadena(*puntos):
 # que faltan tienen su sitio guardado: cada una se activa quitando la almohadilla.
 PIEZAS = {raza: import_module(f"darchenco.dibujos.perros.{raza}").PERRO for raza in (
     "shiba",
-    # "chihuahua",
+    "chihuahua",
     "salchicha",
     "pug",
     # "corgi",
