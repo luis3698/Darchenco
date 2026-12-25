@@ -58,7 +58,7 @@ PERRO = Piezas(
         rasgos={
             "nariz_dormida": ["kkkk", "kkkk", ".kk."],  # sin brillo, que parecería un ojo abierto
         }),
-    # Poblada y caÃ­da, pegada a la grupa. No baja de las rodillas, que ahÃ­ nada se mueve parado.
+    # Poblada y caída, pegada a la grupa. No baja de las rodillas, que ahí nada se mueve parado.
     cola=Cuerpo(formas=cadena((1, 0, 2.4), (-2.2, 2.8, 3), (-3.9, 5.4, 2.7), (-4.4, 7.4, 1.4)),
                 manchas=(("manto", ((-10, -4), (3, -4), (-1, 3), (-2.6, 5.6), (-1, 7), (4, 8),
                                     (4, 20), (-10, 20))),),

@@ -5,7 +5,7 @@ from darchenco.dibujos.piezas import COMUNES, Cabeza, Cuerpo, Pata, Piezas, Post
 
 
 def moteado(oscuras, claras):
-    """Motas de uno a cuatro pÃ­xeles, para que no parezcan un estampado: cada punto es la esquina
+    """Motas de uno a cuatro píxeles, para que no parezcan un estampado: cada punto es la esquina
     de una."""
     trazos = ((0.5, 0.5, 0.9, 0.9), (0.5, 0, 1.2, 0.8), (0.5, 0.5, 0.9, 0.9), (0, 0.5, 0.8, 1.2))
     return tuple((pelo, (x + dx, y + dy, rx, ry))

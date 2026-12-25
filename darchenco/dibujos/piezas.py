@@ -142,8 +142,8 @@ def cadena(*puntos):
     return tuple((*a, *b) for a, b in zip(puntos, puntos[1:]))
 
 
-# Una línea por raza, en este orden: el id, que es también el nombre de su archivo en `perros`. Las
-# que faltan tienen su sitio guardado: cada una se activa quitando la almohadilla.
+# Una línea por raza, en el orden del catálogo: el id, que es también el nombre de su archivo en
+# `perros`.
 PIEZAS = {raza: import_module(f"darchenco.dibujos.perros.{raza}").PERRO for raza in (
     "shiba",
     "chihuahua",

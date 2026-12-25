@@ -57,7 +57,7 @@ PERRO = Piezas(
         ojos=((9, 8), (16, 8)), cejas=((9, 5), (16, 5)), nariz=(21, 14), boca=(19, 17),
         rubor=((5, 16),), eje=(12, 13), collar=(12, 19, 7, 4.6),
         rasgos={
-            "nariz_dormida": ["kkkk", "kkkk", ".kk."],  # sin brillo, que parecerÃ­a un ojo abierto
+            "nariz_dormida": ["kkkk", "kkkk", ".kk."],  # sin brillo, que parecería un ojo abierto
             ("ojos", "abiertos"): (
                 [".kkkk.", "kddIIk", "kddkIk", "kIkkIk", "kIkkIk", "kIIddk", ".kkkk."],
                 [".kkk.", "kddIk", "kddkk", "kIkkk", "kIkkk", "kIIdk", ".kkk."]),

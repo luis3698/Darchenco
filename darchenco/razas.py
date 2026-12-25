@@ -16,7 +16,6 @@ class Raza:
     sueno: float  # lo dormilón que es: con un valor más alto se duerme antes
 
 
-# Los comentarios guardan el sitio de las razas que faltan.
 RAZAS: dict[str, Raza] = {
     raza.id: raza
     for raza in (

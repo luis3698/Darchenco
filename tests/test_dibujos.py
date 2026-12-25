@@ -362,3 +362,16 @@ def test_rasgo_desconocido_da_error_claro():
 def test_cara_fuera_de_la_cabeza_da_error_claro():
     with pytest.raises(ValueError, match="17x24"):
         replace(SHIBA.cabeza, ancho=17)
+
+
+@pytest.mark.parametrize("gesto", [{"ojos": "felices", "boca": "lengua"}, {"ojos": "cerrados"}])
+def test_los_ojos_cerrados_del_corgi_no_tocan_su_lista_blanca(gesto):
+    piezas = PIEZAS["corgi"]
+    paleta = piezas.colores["tricolor"]
+    cuadro = Perro(piezas).de_pie(**gesto)
+    linea = [p for p, letra in cuadro.items() if letra == "L"]
+    assert linea
+    for x, y in linea:
+        for vecino in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            letra = cuadro[vecino]
+            assert letra == "L" or brillo(paleta["L"]) - brillo(paleta[letra]) > 60, vecino

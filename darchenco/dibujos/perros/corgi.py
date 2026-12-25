@@ -2,6 +2,7 @@
 mínimo."""
 
 from darchenco.dibujos.piezas import COMUNES, Cabeza, Cuerpo, Pata, Piezas, Postura, cadena
+from darchenco.dibujos.rasgos import RASGOS
 
 PERRO = Piezas(
     colores={
@@ -9,12 +10,14 @@ PERRO = Piezas(
             "k": "#28121e", "K": "#6a2c28",
             "1": "#98482c", "2": "#c4642c", "3": "#e48838", "4": "#f8b058", "5": "#ffd88c",
             "a": "#b89890", "b": "#e6d4c8", "c": "#fbf3ea",
+            "H": "#fbf3ea",  # como la lista: aquí los ojos cerrados ya son oscuros
         },
         "tricolor": COMUNES | {
             "k": "#130f1e", "K": "#1f1b2e", "L": "#f4f0ee", "P": "#dc8a42",
             "1": "#1f1b2e", "2": "#2a293e", "3": "#3b3d54", "4": "#565c76", "5": "#929bb2",
             "6": "#a4542c", "7": "#a4542c", "8": "#dc8a42", "9": "#dc8a42", "0": "#dc8a42",
             "a": "#929bb2", "b": "#d8d2d6", "c": "#f4f0ee",
+            "H": "#130f1e",
         },
     },
     pelajes={"base": "12345", "claro": "bbccd", "fuego": "67890"},
@@ -54,9 +57,12 @@ PERRO = Piezas(
         ojos=((9, 9), (17, 9)), cejas=(), nariz=(23, 14), boca=(19, 17), rubor=((4, 16),),
         eje=(11, 14), collar=(11, 20, 8.6, 5.2),
         rasgos={
-            # Una fila mÃ¡s altos que los comunes, para que no caigan en el blanco del hocico.
+            # Una fila más altos que los comunes, para que no caigan en el blanco del hocico. H
+            # separa el ojo lejano de la lista blanca, que en el tricolor es del mismo tono.
             ("ojos", "cerrados"): ([".....", ".....", "L...L", ".LLL."],
-                                   ["....", "....", "L..L", ".LL."]),
+                                   ["......", ".H....", "HL..L.", "HHLL.."]),
+            ("ojos", "felices"): (RASGOS["ojos", "felices"][0],
+                                  ["......", "HHLL..", "HLLLL.", "HL..L.", ".H...."]),
             ("ojos", "dormidos"): ([".....", ".....", "L...L", ".LLL."],
                                    ["....", "....", "L..L", ".LL."]),
             "nariz_dormida": ["kkkk", "kkkk", ".kk."],  # sin brillo, que parecería un ojo abierto
