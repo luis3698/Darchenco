@@ -7,10 +7,11 @@ import signal
 import sys
 import time
 import traceback
+import winsound
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from getpass import getuser
 from logging.handlers import RotatingFileHandler
 
@@ -20,11 +21,12 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from darchenco import inicio
+from darchenco import equipo, inicio
 from darchenco.ajustes import Ajustes, apartar, cargar, carpeta_datos, guardar, perro_actual
 from darchenco.estados import Estado
 from darchenco.globo import Globo
 from darchenco.habla.asistente import Asistente
+from darchenco.habla.avisos import Agenda, aviso
 from darchenco.icono import Icono
 from darchenco.mascota import Mascota
 from darchenco.panel import Panel
@@ -330,6 +332,9 @@ class Aplicacion(QObject):
         if self._por_guardar:
             self._guardar()
         self._revisar_visible()
+        if self.asistente:
+            with self._sin_parar():
+                self.revisar_avisos(datetime.now())
 
     def _zona(self) -> QRect:
         """La pantalla principal sin la barra de tareas."""
@@ -435,7 +440,10 @@ class Aplicacion(QObject):
     def iniciar_asistente(self) -> None:
         if os.environ.get("DARCHENCO_SIN_VOZ"):
             return
-        self.asistente = Asistente(self.ajustes)
+        self.agenda = Agenda(self._carpeta() / "avisos.json")
+        self.vigia = equipo.Vigia()
+        self._segundos = 0
+        self.asistente = Asistente(self.ajustes, self.agenda)
         self.asistente.ciudad_pedida.connect(
             lambda ciudad: self.aplicar(replace(self.ajustes, ciudad=ciudad)))
         self.asistente.estado.connect(self._al_cambiar_asistente)
@@ -443,6 +451,21 @@ class Aplicacion(QObject):
         self.asistente.fallo.connect(self._al_fallar_asistente)
         if self.ajustes.microfono:
             self.asistente.iniciar()
+
+    def revisar_avisos(self, ahora: datetime) -> None:
+        """Lo que toca ya: recordatorios y, cada minuto, la memoria y el disco."""
+        for pendiente in self.agenda.vencidos(ahora):
+            self._avisar(aviso(pendiente, ahora), hablar=True)
+        self._segundos += 1
+        if self.ajustes.avisar_equipo and self._segundos % 60 == 10:
+            for texto in self.vigia.revisar(*equipo.medir()):
+                self._avisar(texto, hablar=False)  # sin voz, para no interrumpir un juego
+
+    def _avisar(self, texto: str, hablar: bool) -> None:
+        self.icono.showMessage("Darchenco", texto, self.icono.icon(), 15000)
+        self.decir(texto, 12.0)
+        if hablar and not self.asistente.anunciar(texto):
+            winsound.MessageBeep(winsound.MB_ICONASTERISK)
 
     def _al_cambiar_asistente(self, estado: str) -> None:
         if self._cerrada:

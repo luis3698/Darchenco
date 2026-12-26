@@ -2,8 +2,8 @@ from datetime import datetime
 
 import pytest
 
-from darchenco.habla import ordenes
-from darchenco.habla.asistente import contestar
+from darchenco.habla import avisos, ordenes
+from darchenco.habla.asistente import afinar, contestar
 from darchenco.habla.cerebro import CerebroNoDisponible
 
 AHORA = datetime(2026, 12, 25, 15, 30)
@@ -41,6 +41,12 @@ class Falso:
         return self.mi_ciudad
 
     mi_ciudad = "Medellín"
+
+    @property
+    def agenda(self):
+        if not hasattr(self, "_agenda"):
+            self._agenda = avisos.Agenda()
+        return self._agenda
 
     def poner_ciudad(self, ciudad):
         self.hecho.append(("ciudad", ciudad))
@@ -116,6 +122,7 @@ def test_sin_ollama_lo_dice():
 
 @pytest.mark.parametrize("frase, hecho", [
     ("Abre espotifai", [("abrir", "spotify.lnk")]),
+    ("Abre un blog de notas", [("abrir", "notepad.exe")]),
     ("Abre Premiere", [("abrir", "premiere")]),
     ("Abre el programa de WhatsApp", [("abrir", "whatsapp")]),
     ("Cierra Spotify", [("cerrar", 1)]),
@@ -143,7 +150,24 @@ def test_clima(frase, respuesta):
     assert ordenes.atender(frase, Falso(), AHORA) == respuesta
 
 
-@pytest.mark.parametrize("frase", ["¿Cuánto tiempo falta?", "El clima laboral es bueno",
+@pytest.mark.parametrize("frase", ["¿Cuánto tiempo llevas aquí?", "El clima laboral es bueno",
                                    "¿Qué temperatura tiene el procesador?"])
 def test_no_es_el_clima(frase):
     assert ordenes.atender(frase, Falso(), AHORA) is None
+
+
+@pytest.mark.parametrize("oido, dirigida, sirve, final", [
+    ("Darchenco, sube el volumen", False, True, "Darchenco, sube el volumen"),
+    ("Darchenco, su pon algo", False, False, "Darchenco, afinado"),
+    ("La tele habla sola", False, False, "La tele habla sola"),
+    ("y ahora qué", True, False, "Darchenco, afinado"),
+])
+def test_afinar(oido, dirigida, sirve, final):
+    assert afinar(oido, b"", lambda a: "Darchenco, afinado", dirigida, lambda f: sirve) == final
+
+
+def test_se_entiende_sin_hacer_nada():
+    sistema = Falso()
+    assert ordenes.se_entiende("cierra Spotify", ordenes.Sondeo(sistema)) is not None
+    assert not ordenes.se_entiende("cuéntame algo", sistema)
+    assert sistema.hecho == []

@@ -269,6 +269,10 @@ class Conversacion:
     def ocupado(self) -> bool:
         return self._turno is not None
 
+    def en_ventana(self, inicio: float) -> bool:
+        """Si una frase empezada entonces se atiende sin decir su nombre."""
+        return 0 <= inicio - self._libre_desde <= VENTANA
+
     def comprobar(self) -> None:
         """Lanza aquí el fallo que haya tenido el hilo que piensa y habla."""
         if self._error:

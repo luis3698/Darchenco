@@ -39,6 +39,7 @@ class Ajustes:
     voz: bool = True
     ciudad: str = ""
     oido_preciso: bool = False
+    avisar_equipo: bool = True
     modelo_local: str = "qwen3.5:4b"
     en_linea: str = ""  # vacío: solo el modelo local
 
@@ -68,6 +69,7 @@ _ADMITE = {
     "voz": _es_si_o_no,
     "ciudad": lambda v: isinstance(v, str) and len(v) <= 60,
     "oido_preciso": _es_si_o_no,
+    "avisar_equipo": _es_si_o_no,
     "modelo_local": lambda v: isinstance(v, str) and 0 < len(v) <= 100,
     "en_linea": lambda v: v in ("", "groq", "gemini", "openrouter"),
 }

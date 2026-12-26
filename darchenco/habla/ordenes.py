@@ -16,7 +16,7 @@ from urllib.parse import quote_plus
 
 from rapidfuzz import fuzz
 
-from darchenco.habla import clima, programas
+from darchenco.habla import avisos, clima, programas
 
 DIAS = "lunes martes miércoles jueves viernes sábado domingo".split()
 MESES = ("enero febrero marzo abril mayo junio julio agosto septiembre octubre "
@@ -40,7 +40,7 @@ PROCESOS = {"navegador": ("chrome", "msedge", "firefox"), "google chrome": ("chr
             "powerpoint": ("powerpnt",), "bloc de notas": ("notepad",),
             "explorador": ("explorer",), "explorador de archivos": ("explorer",),
             "visual studio code": ("code",), "administrador de tareas": ("taskmgr",)}
-AYUDA = ("Puedo decirte la hora, el día o el clima, abrir y cerrar programas, subir o bajar el volumen, "
+AYUDA = ("Puedo ponerte temporizadores, alarmas y recordatorios, decirte la hora, el día o el clima, abrir y cerrar programas, subir o bajar el volumen, "
          "pausar la música, buscar en internet, decirte cómo va el equipo o bloquearlo. "
          "Y si no es una orden, charlamos.")
 
@@ -48,7 +48,8 @@ AYUDA = ("Puedo decirte la hora, el día o el clima, abrir y cerrar programas, s
 class Sistema:
     """Lo único que toca Windows y la red fuera de la IA."""
 
-    def __init__(self, ciudad=lambda: "", poner_ciudad=lambda c: None):
+    def __init__(self, ciudad=lambda: "", poner_ciudad=lambda c: None, agenda=None):
+        self.agenda = agenda or avisos.Agenda()
         self.ciudad = ciudad
         self.poner_ciudad = poner_ciudad
         self._instalados: dict[str, str] = {}
@@ -98,6 +99,28 @@ class Sistema:
         disco = shutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
         return (f"La memoria va al {memoria.carga} por ciento y en el disco del sistema "
                 f"quedan {disco.free // 1024 ** 3} gigas libres.")
+
+
+class Sondeo(Sistema):
+    """Para saber si una frase se entiende como orden, sin hacer nada."""
+
+    def __init__(self, real: Sistema):
+        super().__init__(real.ciudad)
+        self.programas = real.programas
+
+    def tecla(self, codigo): pass
+    def abrir(self, que): pass
+    def lanzar(self, identificador): pass
+    def cerrar(self, hwnd): pass
+    def bloquear(self): pass
+    def estado(self): return "sí"
+    def clima(self, ciudad, manana): return "sí"
+
+
+def se_entiende(texto: str, sistema: Sistema) -> bool:
+    """Si es una orden que se puede cumplir tal como se ha oído."""
+    respuesta = atender(texto, Sondeo(sistema))
+    return bool(respuesta) and not respuesta.startswith(("No encuentro", "No veo", "¿Cuándo"))
 
 
 def llano(texto: str) -> str:
@@ -190,11 +213,13 @@ def atender(texto: str, sistema, ahora: datetime | None = None) -> str | None:
     ahora = ahora or datetime.now()
     frase = re.sub(rf"^{_PEDIR}|(?: (?:por favor|ahora|gracias))+$", "", llano(texto)).strip()
     # Whisper a veces antepone el saludo de su pista de oído.
-    frase = re.sub(r"^(?:hola )?como estas (?=.)", "", frase)
+    frase = re.sub(r"^(?:hola )?como estas (?=.)", "", frase).replace("blog de notas", "bloc de notas")
 
     def es(patron: str):
         return re.fullmatch(patron, frase)
 
+    if respuesta := avisos.atender(frase, texto, sistema.agenda, ahora):
+        return respuesta
     if es(r"(?:que hora es|que hora tienes|(?:dime|dame) la hora|la hora)"):
         return hora(ahora)
     if es(r"(?:que dia es(?: hoy)?|que fecha es(?: hoy)?|a que (?:dia )?estamos(?: hoy)?|"
@@ -229,7 +254,7 @@ def atender(texto: str, sistema, ahora: datetime | None = None) -> str | None:
     if es(r"(?:cierra|cerrar|cierre|sierra) (?:la |esta )(?:ventana|pestana actual)"):
         sistema.cerrar(sistema.ventana_activa())
         return "Cerrada."
-    articulo = r" (?:(?:el|la|los|las) )?(?:(?:programa|aplicacion|juego) (?:de )?)?(.+)"
+    articulo = r" (?:(?:el|la|los|las|un|una) )?(?:(?:programa|aplicacion|juego) (?:de )?)?(.+)"
     if m := es(r"(?:abre|abrir|abreme|abra|habre|abri|inicia|ejecuta|lanza)" + articulo):
         return _abrir(m[1], sistema)
     if m := es(r"(?:cierra|cerrar|cierrame|cierre|sierra|cerra)" + articulo):
