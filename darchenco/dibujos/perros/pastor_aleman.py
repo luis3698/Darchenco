@@ -1,6 +1,7 @@
 """Pastor alemán: orejas altas, hocico largo con antifaz, manto oscuro, grupa caída y cola baja."""
 
 from darchenco.dibujos.piezas import COMUNES, Cabeza, Cuerpo, Pata, Piezas, Postura, cadena
+from darchenco.dibujos.rasgos import RASGOS
 
 PERRO = Piezas(
     colores={
@@ -56,6 +57,9 @@ PERRO = Piezas(
         ojos=((9, 9), (16, 9)), cejas=((9, 6), (16, 6)), nariz=(23, 13), boca=(20, 16), rubor=(),
         eje=(11, 13), collar=(11, 19.4, 8, 5.2),
         rasgos={
+            # El lejano, más a la derecha, para que no caiga en el negro del hocico.
+            ("ojos", "muertos"): (RASGOS["ojos", "muertos"][0],
+                                  [".........", ".....L..L", "......LL.", "......LL.", ".....L..L"]),
             "nariz_dormida": ["kkkk", "kkkk", ".kk."],  # sin brillo, que parecería un ojo abierto
         }),
     # Poblada y caída, pegada a la grupa. No baja de las rodillas, que ahí nada se mueve parado.

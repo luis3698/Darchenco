@@ -54,6 +54,10 @@ PERRO = Piezas(
                                    [".kkk.", "kddIk", "kddkk", "kIkkk", "kIIdk", ".kkk."]),
             # Más altos que los comunes, para que no caigan en el antifaz.
             ("ojos", "dormidos"): ([".....", "L...L", ".LLL."], ["L..L", ".LL."]),
+            ("ojos", "bostezo"): ([".....", "L...L", ".LLL."], ["L..L", ".LL."]),
+            ("ojos", "risa"): ([".LLL.", "LLLLL", "L...L"], [".LL.", "LLLL", "L..L"]),
+            ("ojos", "muertos"): (["L...L", "LL.LL", ".LLL.", "LL.LL", "L...L"],
+                                  ["....", "0..0", ".00.", ".00.", "0..0"]),  # sobre el antifaz
             "nariz_dormida": ["kkkk", "kkkk", ".kk."],  # sin brillo, que parecería un ojo abierto
             ("boca", "cerrada"): ["...M...", ".MMMMM.", "M.....M"],
         }),

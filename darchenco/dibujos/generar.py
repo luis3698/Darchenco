@@ -1,10 +1,11 @@
-"""Crea los dibujos del perrito: una tira PNG por raza, color y estado, `animaciones.json` y, por
-raza, `medidas.json`.
+"""Crea los dibujos del perrito: una tira PNG por raza, color y estado, `animaciones.json`, los
+`objetos` y, por raza, `medidas.json`.
 
     python -m darchenco.dibujos.generar [--raza ID] [--muestra RUTA]
 
 Aquí están las posturas, los gestos y los tiempos comunes. La forma de cada raza está en
-`perros`, los rasgos de la cara, en `rasgos.py` y las herramientas de dibujo, en `trazo.py`.
+`perros`, los rasgos de la cara, en `rasgos.py`, los objetos, en `cosas.py` y las
+herramientas de dibujo, en `trazo.py`.
 """
 
 import argparse
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from darchenco.dibujos.cosas import dibujar_cosas
 from darchenco.dibujos.muestra import guardar_muestra
 from darchenco.dibujos.piezas import PIEZAS, SUPLENTES, Piezas
 from darchenco.dibujos.rasgos import RASGOS
@@ -35,6 +37,7 @@ INTERROGACION = [".ddd.", "dd.dd", "...dd", "..dd.", "..dd.", ".....", "..dd."]
 PUNTO = ["dd", "dd"]
 ZETA = ["dddddd", "...dd.", "..dd..", ".dd...", "dddddd"]
 ZETA_PEQUEÑA = ["dddd", "..d.", ".d..", "dddd"]
+TERRON = ["22.", "211"]
 
 
 def articular(cadera, tobillo, huesos, codo):
@@ -52,9 +55,14 @@ def articular(cadera, tobillo, huesos, codo):
 class Perro:
     """Monta las piezas de una raza en las posturas comunes."""
 
-    def __init__(self, piezas: Piezas):
+    def __init__(self, piezas: Piezas, acerca=0):
+        """`acerca` es lo que se arrima la cabeza al cuerpo, para que quepan los más largos."""
         self.piezas = piezas
+        self.acerca = acerca
         self.rasgos = RASGOS | piezas.cabeza.rasgos
+        for ojos, otros in ("risa", "felices"), ("bostezo", "cerrados"):
+            if not self.rasgos["ojos", ojos]:
+                self.rasgos["ojos", ojos] = self.rasgos["ojos", otros]
         self.sombra = piezas.pelajes["base"][0]  # separa las partes de un mismo color
         self.borde_patas = piezas.borde_patas or self.sombra
         self.bordes = {letra: self.sombra if letra in piezas.borde_claro else "K"
@@ -76,11 +84,12 @@ class Perro:
         return self.cuerpo(replace(cuerpo, manchas=cuerpo.manchas + postura.capa), sitio)
 
     def sitio_cabeza(self, x, y, giro=0.0, espejo=False):
-        return Sitio(x, y, giro, self.piezas.cabeza.eje, espejo)
+        return Sitio(x - self.acerca, y, giro, self.piezas.cabeza.eje, espejo)
 
     def cabeza(self, sitio, ojos="abiertos", boca="cerrada", orejas="normal", mira=(0, 0),
-               gafas=None):
-        """`mira` desplaza los rasgos y `gafas` es la columna del brillo del cristal."""
+               gafas=None, abre=0):
+        """`mira` desplaza los rasgos, `gafas` es la columna del brillo del cristal y `abre`, lo que
+        baja la mandíbula, en píxeles."""
         cabeza = self.piezas.cabeza
         cara = self.cuerpo(cabeza.cuerpo, sitio)
         cercana, lejana = ([plano(letra, puntos, sitio) for letra, puntos in oreja]
@@ -110,7 +119,10 @@ class Perro:
         for punto in cabeza.cejas:
             rasgo(["CC"], punto)
         rasgo(self.rasgos["nariz_dormida" if ojos == "dormidos" else "nariz"], cabeza.nariz)
-        rasgo(self.rasgos["boca", boca], cabeza.boca)
+        if abre:
+            cara = self.abrir_boca(cara, sitio.pixel(*cabeza.boca), abre)
+        else:
+            rasgo(self.rasgos["boca", boca], cabeza.boca)
         if gafas is None:
             for filas, punto in zip(self.rasgos["ojos", ojos], cabeza.ojos):
                 rasgo(filas, punto)
@@ -127,6 +139,39 @@ class Perro:
             rasgo(["k" * puente], (x, y), 3 + puente // 2, 2)
         return cara
 
+    @staticmethod
+    def abrir_boca(cara, boca, abre):
+        """Baja la mandíbula, con su pelo, y deja ver la lengua en el hueco."""
+        bx, by = boca
+        abierta = {}
+        for (x, y), letra in cara.items():
+            baja = min(abre, (x - bx + 6) * 2) if x > bx - 6 and y > by else 0
+            abierta[x, y + baja] = letra
+        for x in range(bx - 5, bx + 5):
+            baja = min(abre, (x - bx + 6) * 2)
+            if (x, by) in cara and (x, by + 1) in cara:
+                for i in range(1, baja + 1):
+                    lengua = i > baja / 2 and bx - 3 < x < bx + 4 and i < baja
+                    abierta[x, by + i] = "p" if lengua else "k"
+                if abre > 4 and x in (bx - 1, bx + 2):
+                    abierta[x, by + 1] = "d"  # colmillos
+        return abierta
+
+    def nuca(self, sitio):
+        """La cabeza vista por detrás: sin cara ni hocico, con una oreja a cada lado."""
+        cabeza, pelajes = self.piezas.cabeza, self.piezas.pelajes
+        # El hocico son las formas pequeñas o que acaban en punta.
+        craneo = tuple(f for f in cabeza.cuerpo.formas if min(f[2], f[-1]) >= 5.5 and f[2] > 6)
+        cuadro = volumen(craneo, {"base": pelajes.get("manto", pelajes["base"])}, sitio)
+        letra, puntos = cabeza.orejas["normal"][0][0]
+        for lado in (sitio, replace(sitio, espejo=True)):
+            oreja = plano(letra, puntos, lado)
+            if cabeza.orejas_delante:
+                poner(cuadro, oreja, self.sombra)
+            else:
+                cuadro = oreja | cuadro
+        return cuadro
+
     def collar(self, sitio, chapa=2):
         """Collar que asoma bajo la cabeza puesta en ese sitio; `chapa` es lo que se aparta esta."""
         cx, cy, rx, ry = self.piezas.cabeza.collar
@@ -136,14 +181,18 @@ class Perro:
         return banda | canto | mapa(CHAPA, x, y)
 
     def poner_cabeza(self, cuadro, sitio, **gesto):
-        poner(cuadro, self.collar(sitio), "K")
+        collar = self.collar(sitio)
+        if gesto.get("abre"):  # la mandíbula abierta no deja ver el collar por delante
+            tope = sitio.pixel(*self.piezas.cabeza.boca)[0] + 1
+            collar = {p: letra for p, letra in collar.items() if p[0] <= tope}
+        poner(cuadro, collar, "K")
         poner(cuadro, self.cabeza(sitio, **gesto), "K")
 
-    def pata(self, cual, cadera, pie, pisa=True, capas=(), grosor=1.0):
+    def pata(self, cual, cadera, pie, pisa=True, capas=(), grosor=1.0, firme=False):
         """Pata que va de la cadera al pie; si no pisa, se estira hacia él.
 
-        `capas` son las manchas del tronco que siguen sobre ella, como en `volumen`, y `grosor`,
-        lo que ensancha el muslo.
+        `capas` son las manchas del tronco que siguen sobre ella, como en `volumen`; `grosor`, lo
+        que ensancha el muslo. Una pata `firme` cambia de largo para llegar al pie sin encogerse.
         """
         lejana = cual.endswith("lejana")
         medidas = self.piezas.trasera if cual.startswith("trasera") else self.piezas.delantera
@@ -159,7 +208,11 @@ class Perro:
             tobillo = pie
             punta = px + (px - x) / lejos, py + (py - y) / lejos
             giro = math.atan2(x - px, py - y)
-        rodilla = articular(cadera, tobillo, medidas.huesos, medidas.codo)
+        huesos = medidas.huesos
+        if firme:
+            largo = 1.1 * math.dist(cadera, tobillo) / sum(huesos)
+            huesos = tuple(hueso * max(0.5, min(1.8, largo)) for hueso in huesos)
+        rodilla = articular(cadera, tobillo, huesos, medidas.codo)
         formas = ((x, y, r_cadera, *rodilla, r_rodilla), (*rodilla, r_rodilla, *tobillo, r_tobillo),
                   (*tobillo, r_tobillo, px, py, r_pie), (px, py, r_pie, *punta, r_pie * 0.9))
         puntos = {"cadera": cadera, "rodilla": rodilla, "pie": pie}
@@ -168,7 +221,8 @@ class Perro:
                               for donde, pelo, forma in medidas.manchas] + list(capas),
                        suave=1)
 
-    def poner_pata(self, cuadro, postura, sitio, cual, pie, pisa=True, bordeada=False):
+    def poner_pata(self, cuadro, postura, sitio, cual, pie, pisa=True, bordeada=False,
+                   firme=False, capa=True):
         """Pata del tronco puesto en `sitio`; `pie` recibe la cadera y da el punto al que llega.
 
         Las lejanas van detrás del cuerpo. Las cercanas nacen de él sin borde, salvo `bordeada`.
@@ -176,10 +230,11 @@ class Perro:
         cadera = sitio.punto(*postura.patas[cual][:2])
         if cual.endswith("lejana"):
             pata, borde, desde = self.pata(cual, cadera, pie(*cadera), pisa,
-                                              grosor=postura.grosor), "k", -LADO
+                                              grosor=postura.grosor, firme=firme), "k", -LADO
         else:
             pata = self.pata(cual, cadera, pie(*cadera), pisa,
-                             [(*mancha, sitio) for mancha in postura.capa], postura.grosor)
+                             [(*mancha, sitio) for mancha in postura.capa if capa], postura.grosor,
+                             firme)
             borde, desde = self.borde_patas, -LADO if bordeada else cadera[1] + 1
         poner(cuadro, recortar(pata, SUELO), borde, desde)
 
@@ -275,7 +330,67 @@ class Perro:
                           boca="recta")
         return cuadro
 
-    def sentado(self, vaiven=0.0, cabeza_dy=0):
+    def inclinado(self, giro=0.0, dx=0, dy=0, pasos=((0, 0),) * 4, cabeza=(0, 0), vaiven=0.0,
+                  cabeza_giro=0.0, **gesto):
+        """A cuatro patas con el cuerpo girado sobre la grupa: con `giro` positivo baja el pecho.
+
+        `dx` y `dy` mueven el cuerpo y no los pies; `pasos` va como en `de_pie`, pero en píxeles.
+        `cabeza` se mide desde donde queda de pie; si está muy baja, asoma el cuello.
+        """
+        postura = self.piezas.posturas["de_pie"]
+        sitio = Sitio(dx, dy, giro, postura.patas["trasera"][:2])
+        tope = LADO - 3.2 - 1.9 * self.piezas.delantera.radios[3]  # sin salirse del cuadro
+        if cabeza[1] > 6:
+            postura = self.con_cuello(postura, sitio, cabeza)
+
+        def pisar(cual, paso):
+            pie = min(tope, postura.patas[cual][2] + paso[0]), PISADA - paso[1]
+            self.poner_pata(cuadro, postura, sitio, cual, lambda x, y: pie, firme=True)
+
+        tras, dela, tras_lejos, dela_lejos = pasos
+        cuadro = self.cuerpo(self.piezas.cola, Sitio(*sitio.pixel(*postura.cola), giro + vaiven),
+                             suave=1)
+        pisar("trasera_lejana", tras_lejos)
+        pisar("delantera_lejana", dela_lejos)
+        poner(cuadro, self.tronco(postura, sitio), postura.borde_panza)
+        pisar("delantera", dela)
+        pisar("trasera", tras)
+        x, y = postura.cabeza
+        self.poner_cabeza(cuadro, self.sitio_cabeza(x + cabeza[0], y + cabeza[1], cabeza_giro),
+                          **gesto)
+        return recortar(cuadro, SUELO)
+
+    def con_cuello(self, postura, sitio, cabeza):
+        """La postura de pie con el cuello que va de la cruz a la cabeza agachada."""
+        tronco, (x, y), (ex, ey) = postura.tronco, postura.cabeza, self.piezas.cabeza.eje
+        lomo = tronco.formas[0][1] - tronco.formas[0][2]
+
+        def bajar(x, y, radio):  # el cuello levantado de algunas razas no pasa del lomo
+            return x, max(y, lomo + radio), radio
+
+        formas = tuple(bajar(*forma[:3]) + bajar(*forma[3:]) if len(forma) == 6 else forma
+                       for forma in tronco.formas)
+        cx, cy = postura.patas["delantera"][:2]
+        cruz = cx - 1, max(cy - 3.5, lomo + 5.4)
+        nuca = sitio.original(x + cabeza[0] + ex - 3, y + cabeza[1] + ey)
+        # Encima lleva el pelo del lomo, aunque caiga donde el pecho es claro.
+        encima = (cruz[0], cruz[1] - 2, 5.4, nuca[0], nuca[1] - 2, 5.4)
+        return replace(postura, tronco=replace(
+            tronco, formas=formas + ((*cruz, 5.4, *nuca, 5.4),),
+            manchas=tronco.manchas + (("base", encima),)))
+
+    def hasta(self, y, rasgo="boca"):
+        """Lo que baja la cabeza, desde donde queda de pie, para llevar ese rasgo a la fila `y`."""
+        return y - self.piezas.posturas["de_pie"].cabeza[1] - getattr(self.piezas.cabeza, rasgo)[1]
+
+    def hasta_el_suelo(self):
+        """Lo que baja la cabeza, desde donde queda de pie, para apoyar la barbilla."""
+        x, y = self.piezas.posturas["de_pie"].cabeza
+        return SUELO - max(y for _, y in self.cabeza(self.sitio_cabeza(x, y)))
+
+    def sentado(self, vaiven=0.0, cabeza_dy=0, cabeza_dx=0, giro=0.0, delantera=None,
+                trasera=None, **gesto):
+        """`delantera` y `trasera` son los puntos a los que se levanta esa pata cercana."""
         postura = self.piezas.posturas["sentado"]
 
         def pisar(cual):
@@ -286,11 +401,102 @@ class Perro:
                           SUELO)
         pisar("delantera_lejana")
         poner(cuadro, recortar(self.tronco(postura), SUELO), "K")
-        pisar("delantera")
-        pisar("trasera")
+        if not delantera:
+            pisar("delantera")
+        if not trasera:
+            pisar("trasera")
         x, y = postura.cabeza
-        self.poner_cabeza(cuadro, self.sitio_cabeza(x, y + cabeza_dy))
+        self.poner_cabeza(cuadro, self.sitio_cabeza(x + cabeza_dx, y + cabeza_dy, giro), **gesto)
+        for cual, pie in ("delantera", delantera), ("trasera", trasera):
+            if pie:
+                self.poner_pata(cuadro, postura, Sitio(), cual, lambda x, y: pie, pisa=False,
+                                bordeada=True, firme=True, capa=False)
         return cuadro
+
+    def boca_arriba(self, giro, delanteras, traseras, cabeza=(0, 0), vuelta=False, vaiven=1.0,
+                    **gesto):
+        """Tumbado, con el lomo en el suelo. Las patas van como en `en_el_aire`; con `vuelta`, la
+        cabeza queda del revés."""
+        postura = self.piezas.posturas["panza_arriba"]
+        alcance = postura.alcance or self.piezas.alcance
+        sitio = Sitio(giro=giro, eje=postura.eje)
+        tronco = self.tronco(postura, sitio)
+        dy = SUELO - max(y for _, y in tronco)
+        sitio = replace(sitio, dy=dy)
+
+        def estirar(cual, pie):
+            self.poner_pata(cuadro, postura, sitio, cual,
+                            lambda x, y: (x + pie[0] * alcance, y + pie[1] * alcance),
+                            pisa=False, bordeada=True)
+
+        cuadro = self.cuerpo(self.piezas.cola, Sitio(*sitio.pixel(*postura.cola), giro + vaiven),
+                             suave=1)
+        estirar("trasera_lejana", traseras[1])
+        estirar("delantera_lejana", delanteras[1])
+        poner(cuadro, self.tronco(postura, sitio), "K")
+        estirar("trasera", traseras[0])
+        estirar("delantera", delanteras[0])
+        x, y = postura.cabeza
+        cara = {}
+        self.poner_cabeza(cara, self.sitio_cabeza(x + cabeza[0], y + dy + cabeza[1]), **gesto)
+        if vuelta:
+            arriba, abajo = min(y for _, y in cara), max(y for _, y in cara)
+            cara = {(x, arriba + abajo - y): letra for (x, y), letra in cara.items()}
+        poner(cuadro, cara, "K")
+        return recortar(cuadro, SUELO)
+
+    def echado(self, cabeza_dy=0, de_espaldas=False, asoman=False, **gesto):
+        """Con la panza en el suelo; `de_espaldas` no se le ve la cara, y las patas, solo si
+        `asoman` por detrás."""
+        postura = self.piezas.posturas["de_pie"]
+        tronco = self.tronco(postura)
+        dy = SUELO - max(y for _, y in tronco)
+        sitio = Sitio(0, dy)
+        x, y = postura.cola
+        cuadro = self.cuerpo(self.piezas.cola, Sitio(x, y + dy), suave=1)
+        x, y = postura.cabeza
+        lugar = self.sitio_cabeza(x, y + dy + cabeza_dy)
+        if de_espaldas:
+            if asoman:
+                for px, alto in (14, 2), (18, 3):
+                    lomo = min(y for x, y in tronco if x == px) + dy
+                    pie = [(px, lomo, 2, px + 0.5, lomo - alto, 2.2)]
+                    poner(cuadro, volumen(pie, self.piezas.pelajes_lejanos, suave=1), "k")
+            lomo = replace(postura.tronco, manchas=())
+            poner(cuadro, self.tronco(replace(postura, tronco=lomo), sitio), "K")
+            # Por detrás no se ve la chapa: lo que cuelga se quita y lo demás es cinta.
+            collar = self.collar(lugar)
+            canto = max(y for (_, y), letra in collar.items() if letra == "t")
+            poner(cuadro, {(x, y): letra if letra in "tT" else "T"
+                           for (x, y), letra in collar.items() if y <= canto}, "K")
+            poner(cuadro, self.nuca(lugar), "K")
+            return recortar(cuadro, SUELO)
+        poner(cuadro, self.tronco(postura, sitio), "K")
+        for cual, avance in ("delantera", 8), ("trasera", 5):
+            pie = postura.patas[cual][2] + avance * self.piezas.alcance, PISADA
+            self.poner_pata(cuadro, postura, sitio, cual, lambda x, y: pie, firme=True)
+        self.poner_cabeza(cuadro, lugar, **gesto)
+        return recortar(cuadro, SUELO)
+
+
+def encajado(dibujar):
+    """Hace que los fotogramas de un estado no toquen los lados del cuadro.
+
+    Se mueven todos igual, para que no resbale. Si no caben, se arrima la cabeza al cuerpo y, si
+    tampoco, cada uno se mueve lo que necesite.
+    """
+    def cuadros(perro):
+        for acerca in range(6):
+            tira = dibujar(Perro(perro.piezas, acerca))
+            lados = [(min(x for x, _ in cuadro), max(x for x, _ in cuadro)) for cuadro in tira]
+            izquierda, derecha = min(i for i, _ in lados), max(d for _, d in lados)
+            if derecha - izquierda <= LADO - 3:
+                break
+        comun = max(1 - izquierda, 0) or min(LADO - 2 - derecha, 0)
+        pasos = [max(1 - i, min(LADO - 2 - d, comun)) for i, d in lados]
+        return [{(x + dx, y): letra for (x, y), letra in cuadro.items()}
+                for cuadro, dx in zip(tira, pasos)]
+    return cuadros
 
 
 # --- Estados: cada función devuelve los fotogramas de un perro ---------------
@@ -382,6 +588,114 @@ def sentado(perro):
     return [perro.terminar(perro.sentado()), perro.terminar(perro.sentado(-0.2, 1))]
 
 
+@encajado
+def atrapar(perro):
+    baja = perro.hasta(33)
+    return [perro.terminar(cuadro) for cuadro in (
+        perro.inclinado(0.3, 0, 0, ((0, 0), (7, 0), (0, 0), (6, 0)), (0, baja), -0.3),
+        perro.inclinado(0.3, -1, 1, ((0, 0), (6, 0), (0, 0), (5, 0)), (-1, baja + 1), 0.2),
+        perro.inclinado(-0.2, 0, 0, ((0, 0), (14, 9), (1, 0), (9, 12)), (0, 0), 0.3,
+                        orejas="baja", boca="grande"),
+        perro.inclinado(0.25, 0, 0, ((-1, 0), (13, 0), (0, 0), (9, 0)), (0, baja), 0.1,
+                        ojos="risa"))]
+
+
+@encajado
+def comer(perro):
+    baja = perro.hasta(36)
+    return [perro.terminar(perro.inclinado(0.16, cabeza=(0, baja + c), vaiven=v, cabeza_giro=0.1,
+                                           ojos=o, boca=b))
+            for c, v, o, b in ((2, 0, "medio", "grande"), (0, 0.15, "medio", "cerrada"),
+                               (0, 0.3, "risa", "abierta"), (0, 0.15, "risa", "cerrada"))]
+
+
+@encajado
+def beber(perro):
+    baja = perro.hasta(33)
+    return [perro.terminar(perro.inclinado(0.16, cabeza=(0, baja + c), cabeza_giro=0.1, ojos=o,
+                                           boca=b))
+            for c, o, b in ((0, "medio", "cerrada"), (0, "medio", "lengua"),
+                            (2, "medio", "lengua"), (1, "bostezo", "cerrada"))]
+
+
+@encajado
+def rascarse(perro):
+    x, y = perro.piezas.posturas["sentado"].cabeza
+    ox, oy = perro.sitio_cabeza(x - 4, y + 6, -0.3).punto(2, 8)  # la oreja cercana
+    return [perro.terminar(perro.sentado(0.1 * (i % 2), 6 + i % 2, -4, -0.3,
+                                         trasera=(ox + a, oy + b), ojos="risa", boca=boca))
+            for i, (a, b, boca) in enumerate(((0, 0, "abierta"), (-3, 5, "lengua"),
+                                              (1, 1, "abierta"), (-2, 6, "lengua")))]
+
+
+@encajado
+def bostezar(perro):
+    return [perro.terminar(perro.de_pie(giro=g, cabeza_dy=d, ojos=o, **gesto))
+            for g, d, o, gesto in (
+                (-0.1, 0, "medio", {"boca": "grande"}),
+                (-0.2, 0, "bostezo", {"abre": 7, "orejas": "baja"}),
+                (-0.25, 0, "bostezo", {"abre": 8, "orejas": "baja"}),
+                (-0.05, 1, "bostezo", {"boca": "abierta"}))]
+
+
+@encajado
+def pata(perro):
+    x, y = perro.piezas.posturas["sentado"].patas["delantera"][:2]
+    largo = 0.7 + 0.3 * perro.piezas.alcance
+    return [perro.terminar(perro.sentado(v, 0, -2, delantera=(x + a * largo, y + b), boca=boca))
+            for a, b, v, boca in ((5, 7, 0, "cerrada"), (12, 1, -0.2, "abierta"),
+                                  (15, -3, 0, "lengua"), (15, -1, -0.2, "lengua"))]
+
+
+@encajado
+def rodar(perro):
+    risa = {"ojos": "risa", "boca": "lengua"}
+    return [perro.terminar(cuadro) for cuadro in (
+        perro.echado(ojos="risa"),
+        perro.boca_arriba(0, ((2, -7), (6, -9)), ((-4, -7), (1, -9)), boca="abierta"),
+        perro.boca_arriba(0.05, ((3, -12), (5, -13)), ((2, -12), (4, -13)), vuelta=True, **risa),
+        perro.boca_arriba(-0.05, ((-3, -12), (0, -13)), ((-4, -12), (-1, -13)), vuelta=True,
+                          **risa),
+        perro.echado(1, de_espaldas=True, asoman=True),
+        perro.echado(0, de_espaldas=True),
+        perro.echado(2, ojos="bostezo"),
+        perro.inclinado(0.1, vaiven=0.3, **risa))]
+
+
+@encajado
+def muerto(perro):
+    tiesas, vencidas = ((0, -13), (3, -13)), ((4, -12), (7, -11))
+    susto, teatro = ({"ojos": o, "boca": b} for o, b in (("grandes", "grande"),
+                                                         ("muertos", "lengua")))
+    return [perro.terminar(cuadro) for cuadro in (
+        perro.de_pie(giro=-0.3, cabeza_dy=2, **susto),
+        perro.boca_arriba(-0.35, ((6, -8), (9, -6)), ((-6, -10), (-2, -12)), **susto),
+        perro.boca_arriba(0, tiesas, tiesas, **teatro),
+        perro.boca_arriba(0, vencidas, vencidas, (-1, 1), **teatro))]
+
+
+@encajado
+def escarbar(perro):
+    baja = perro.hasta(28)
+    # La tierra sale hacia atrás: asoma entre las patas y por detrás de ellas.
+    tierra = ([(21, 42), (2, 35)], [(17, 38), (3, 29)], [(22, 43), (2, 41)], [(19, 40), (4, 32)])
+    cercana, lejana = ((15, 6), (6, 0), (0, 0), (8, 4)), ((0, 0), (6, 4), (10, 6), (4, 0))
+    return [perro.terminar(perro.inclinado(0.24, 0, 0, ((0, 0), cerca, (0, 0), lejos),
+                                           (-1, baja + i % 2), v, boca="lengua"),
+                           *(mapa(TERRON, *terron) for terron in terrones))
+            for i, (cerca, lejos, v, terrones) in enumerate(
+                zip(cercana, lejana, (0, 0.2, 0.3, 0.1), tierra))]
+
+
+@encajado
+def olfatear(perro):
+    baja = perro.hasta_el_suelo()
+    return [perro.terminar(perro.inclinado(0.3, cabeza=(x, baja + y), vaiven=v, cabeza_giro=g,
+                                           mira=(m, 0), ojos="medio", boca="recta"))
+            for x, y, g, m, v in ((-1, 0, 0.25, 0, 0), (0, 1, 0.35, 0, 0.12),
+                                  (1, 0, 0.25, 1, 0.24), (0, 1, 0.35, 1, 0.12))]
+
+
 ANIMACIONES = {  # fotogramas, milisegundos de cada uno y si se repite
     Estado.QUIETO: (quieto, 350, True),
     Estado.PARPADEO: (parpadeo, 70, False),
@@ -398,7 +712,23 @@ ANIMACIONES = {  # fotogramas, milisegundos de cada uno y si se repite
     Estado.GAFITAS: (gafitas, 600, True),
     Estado.COLGADO: (colgado, 220, True),
     Estado.SENTADO: (sentado, 500, True),
+    Estado.ATRAPAR: (atrapar, 100, False),
+    Estado.COMER: (comer, 160, True),
+    Estado.BEBER: (beber, 140, True),
+    Estado.RASCARSE: (rascarse, 90, True),
+    Estado.BOSTEZAR: (bostezar, 300, False),
+    Estado.PATA: (pata, 200, False),
+    Estado.RODAR: (rodar, 110, False),
+    Estado.MUERTO: (muerto, 350, False),
+    Estado.ESCARBAR: (escarbar, 100, True),
+    Estado.OLFATEAR: (olfatear, 180, True),
 }
+
+
+def punto_boca(piezas):
+    """Dónde queda, de pie, el centro de lo que lleva en la boca: bajo el hocico, sin taparlo."""
+    x, y = piezas.posturas["de_pie"].cabeza
+    return [x + piezas.cabeza.boca[0] + 2, y + piezas.cabeza.boca[1] + 4]
 
 
 # --- Salida ------------------------------------------------------------------
@@ -434,20 +764,27 @@ def guardar_json(ruta, datos):
 
 
 def guardar(dibujos, carpeta=CARPETA, comunes=True):
-    """Escribe las tiras de cada (raza, color), el alcance del paso de cada raza, que la ventana usa
-    para que no le resbalen los pies, y, si `comunes`, los tiempos, iguales para todas."""
+    """Escribe las tiras de cada (raza, color) y las medidas de cada raza: el alcance del paso, que
+    la ventana usa para que no le resbalen los pies, y el punto donde lleva algo en la boca. Si
+    `comunes`, también lo que es igual para todas: los tiempos y los objetos."""
     for (raza, color), tiras in dibujos.items():
         destino = carpeta / raza / color
         destino.mkdir(parents=True, exist_ok=True)
         for estado, cuadros in tiras.items():
             en_fila(cuadros).save(destino / f"{estado}.png")
-        guardar_json(carpeta / raza / "medidas.json", {"alcance": PIEZAS[raza].alcance})
+        piezas = PIEZAS[raza]
+        guardar_json(carpeta / raza / "medidas.json",
+                     {"alcance": piezas.alcance, "boca": punto_boca(piezas)})
     if not comunes:
         return
     tiras = next(iter(dibujos.values()))
     datos = {estado: {"fotogramas": len(tiras[estado]), "ms": ms, "repite": repite}
              for estado, (_, ms, repite) in ANIMACIONES.items()}
     guardar_json(carpeta / "animaciones.json", datos)
+    destino = carpeta / "objetos"
+    destino.mkdir(exist_ok=True)
+    for nombre, imagen in dibujar_cosas().items():
+        imagen.save(destino / f"{nombre}.png")
 
 
 def dibujar_todo(razas=PIEZAS):

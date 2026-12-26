@@ -1,4 +1,6 @@
+import hashlib
 import json
+import math
 import subprocess
 import sys
 from dataclasses import replace
@@ -20,6 +22,13 @@ SIN_MOVER_LAS_PATAS = [Estado.QUIETO, Estado.PARPADEO, Estado.MIRAR, Estado.ESCU
                        Estado.PENSAR, Estado.HABLAR, Estado.CONFUNDIDO, Estado.GAFITAS]
 MINIMOS = {Estado.CAMINAR: 8, Estado.QUIETO: 4, Estado.DORMIR: 4, Estado.FELIZ: 4,
            Estado.HABLAR: 4, Estado.COLGADO: 4, Estado.PARPADEO: 3}
+NOVEDADES = {  # fotogramas, milisegundos y si se repite
+    Estado.ATRAPAR: (4, 100, False), Estado.COMER: (4, 160, True), Estado.BEBER: (4, 140, True),
+    Estado.RASCARSE: (4, 90, True), Estado.BOSTEZAR: (4, 300, False), Estado.PATA: (4, 200, False),
+    Estado.RODAR: (8, 110, False), Estado.MUERTO: (4, 350, False),
+    Estado.ESCARBAR: (4, 100, True), Estado.OLFATEAR: (4, 180, True)}
+OBJETOS = {"pelota": (12, 12), "hueso": (16, 10), "cuenco_comida": (20, 12),
+           "cuenco_agua": (20, 12), "monton": (18, 8), "cama": (56, 20)}
 
 
 def leer_tiempos():
@@ -109,8 +118,51 @@ def test_lo_guardado_es_lo_que_sale_del_generador(tmp_path):
 @pytest.mark.parametrize("raza", list(PIEZAS))
 def test_medidas_de_cada_raza(raza):
     medidas = json.loads((D / raza / "medidas.json").read_text("utf-8"))
-    assert medidas == {"alcance": PIEZAS[raza].alcance}
+    assert medidas.keys() == {"alcance", "boca"}
+    assert medidas["alcance"] == PIEZAS[raza].alcance
     assert isinstance(medidas["alcance"], float)
+
+
+def test_las_tiras_de_la_1a_no_cambian():
+    huellas = json.loads(Path("tests/huellas_1a.json").read_text("utf-8"))
+    assert len(huellas) == 15 * len(PERROS)
+    for ruta, huella in huellas.items():
+        assert hashlib.sha256((D / ruta).read_bytes()).hexdigest() == huella, ruta
+
+
+@pytest.mark.parametrize("estado", list(NOVEDADES))
+def test_tiempos_de_las_novedades(estado):
+    fotogramas, ms, repite = NOVEDADES[estado]
+    assert leer_tiempos()[estado.value] == {"fotogramas": fotogramas, "ms": ms, "repite": repite}
+
+
+@pytest.mark.parametrize("raza, color", PERROS)
+@pytest.mark.parametrize("estado", list(NOVEDADES))
+def test_las_novedades_se_mueven_sin_tocar_el_borde(raza, color, estado):
+    cuadros = cuadros_de(Image.open(D / raza / color / f"{estado.value}.png"))
+    for cuadro in cuadros:
+        izquierda, arriba, derecha, _ = cuadro.getchannel("A").getbbox()
+        assert izquierda >= 1 and arriba >= 1 and derecha <= 47
+    for uno, otro in zip(cuadros, cuadros[1:]):
+        assert uno.tobytes() != otro.tobytes()
+
+
+@pytest.mark.parametrize("raza, color", PERROS)
+def test_boca_dentro_del_dibujo(raza, color):
+    x, y = json.loads((D / raza / "medidas.json").read_text("utf-8"))["boca"]
+    assert type(x) is int and type(y) is int and 0 <= x <= 47 and 0 <= y <= 47
+    for cuadro in cuadros_de(Image.open(D / raza / color / "caminar.png")):
+        assert any(cuadro.getpixel((a, b))[3] for a in range(48) for b in range(48)
+                   if math.dist((a, b), (x, y)) <= 2)
+
+
+@pytest.mark.parametrize("nombre", list(OBJETOS))
+def test_objetos(nombre):
+    objeto = Image.open(D / "objetos" / f"{nombre}.png")
+    assert objeto.mode == "RGBA" and objeto.size == OBJETOS[nombre]
+    assert objeto.getchannel("A").getbbox() == (0, 0, *objeto.size)  # aprovecha todo su sitio
+    assert {valor for _, valor in objeto.getchannel("A").getcolors()} == {0, 255}
+    assert len({color for _, color in objeto.getcolors() if color[3]}) <= 16
 
 
 def test_el_catalogo_y_los_dibujos_van_a_la_par():

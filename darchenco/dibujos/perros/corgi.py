@@ -63,6 +63,8 @@ PERRO = Piezas(
                                    ["......", ".H....", "HL..L.", "HHLL.."]),
             ("ojos", "felices"): (RASGOS["ojos", "felices"][0],
                                   ["......", "HHLL..", "HLLLL.", "HL..L.", ".H...."]),
+            ("ojos", "muertos"): (["L...L", "LL.LL", ".LLL.", "LL.LL", "L...L"],
+                                  ["HL..L.", "HHLL..", "HHLL..", "HL..L."]),
             ("ojos", "dormidos"): ([".....", ".....", "L...L", ".LLL."],
                                    ["....", "....", "L..L", ".LL."]),
             "nariz_dormida": ["kkkk", "kkkk", ".kk."],  # sin brillo, que parecería un ojo abierto

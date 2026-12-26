@@ -20,6 +20,11 @@ RASGOS = {
                           [".kkk.", "kdddk", "kdddk", "kdkdk", "kdIdk", "kdddk", ".kkk."]),
     ("ojos", "aburridos"): ([".....", "PPPPP", "kkkkk", "kdIId", ".kkk."],
                             ["....", "PPPP", "kkkk", "kdId", ".kk."]),
+    # En los juegos y al bostezar. Si la raza no pone otros, son sus felices y sus cerrados.
+    ("ojos", "risa"): None,
+    ("ojos", "bostezo"): None,
+    ("ojos", "muertos"): ([".....", "L...L", "LL.LL", ".LLL.", "LL.LL", "L...L"],
+                          ["....", "....", "L..L", ".LL.", ".LL.", "L..L"]),
     ("boca", "cerrada"): ["....M..", "M...M.M", ".MMM.M."],
     ("boca", "abierta"): ["....M..", "kkkkkk.", ".kppk..", "..kk..."],
     ("boca", "grande"): ["kkkkkk.", "kkkkkk.", "kppppk.", ".kppk.."],

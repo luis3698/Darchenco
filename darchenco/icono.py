@@ -26,6 +26,16 @@ ANIMACIONES = {
     Estado.GAFITAS: "Con gafitas",
     Estado.COLGADO: "Colgado",
     Estado.SENTADO: "Sentado",
+    Estado.ATRAPAR: "Atrapar",
+    Estado.COMER: "Comer",
+    Estado.BEBER: "Beber",
+    Estado.RASCARSE: "Rascarse",
+    Estado.BOSTEZAR: "Bostezar",
+    Estado.PATA: "Dar la pata",
+    Estado.RODAR: "Rodar",
+    Estado.MUERTO: "Hacerse el muerto",
+    Estado.ESCARBAR: "Escarbar",
+    Estado.OLFATEAR: "Olfatear",
 }
 
 

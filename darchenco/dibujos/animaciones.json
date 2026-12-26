@@ -73,5 +73,55 @@
     "fotogramas": 2,
     "ms": 500,
     "repite": true
+  },
+  "atrapar": {
+    "fotogramas": 4,
+    "ms": 100,
+    "repite": false
+  },
+  "comer": {
+    "fotogramas": 4,
+    "ms": 160,
+    "repite": true
+  },
+  "beber": {
+    "fotogramas": 4,
+    "ms": 140,
+    "repite": true
+  },
+  "rascarse": {
+    "fotogramas": 4,
+    "ms": 90,
+    "repite": true
+  },
+  "bostezar": {
+    "fotogramas": 4,
+    "ms": 300,
+    "repite": false
+  },
+  "pata": {
+    "fotogramas": 4,
+    "ms": 200,
+    "repite": false
+  },
+  "rodar": {
+    "fotogramas": 8,
+    "ms": 110,
+    "repite": false
+  },
+  "muerto": {
+    "fotogramas": 4,
+    "ms": 350,
+    "repite": false
+  },
+  "escarbar": {
+    "fotogramas": 4,
+    "ms": 100,
+    "repite": true
+  },
+  "olfatear": {
+    "fotogramas": 4,
+    "ms": 180,
+    "repite": true
   }
 }
