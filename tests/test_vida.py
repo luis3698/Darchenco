@@ -23,7 +23,7 @@ def pasar(v, segundos, dt=1.0, despierto=True, visible=True):
     """Devuelve lo que ha ido diciendo, con el segundo en que lo dijo."""
     dicho = []
     for i in range(1, round(segundos / dt) + 1):
-        frase = v.avanzar(dt, 12, despierto, visible)
+        frase = v.avanzar(dt, despierto, visible)
         if frase:
             dicho.append((i * dt, frase))
     return dicho
@@ -32,7 +32,7 @@ def pasar(v, segundos, dt=1.0, despierto=True, visible=True):
 def hasta_pedir(v, dt=1.0):
     """Segundos a la vista hasta la siguiente petición."""
     for i in range(1, round(3 * HORA / dt)):
-        if frase := v.avanzar(dt, 12, True, True):
+        if frase := v.avanzar(dt, True, True):
             assert frase == FRASES[v.peticion]
             return i * dt
     raise AssertionError("no pide nada")
@@ -56,6 +56,14 @@ def test_entre_peticiones_pasan_de_60_a_120_min(semilla, dt):
         assert v.peticion is None
 
 
+def test_las_esperas_no_son_siempre_iguales(vida):
+    esperas = set()
+    for _ in range(5):
+        esperas.add(hasta_pedir(vida))
+        vida.atender()
+    assert len(esperas) > 1
+
+
 def test_el_paso_no_cambia_cuando_pide():
     fino, grueso = Vida(random.Random(3)), Vida(random.Random(3))
     assert abs(hasta_pedir(fino, 0.25) - hasta_pedir(grueso, 1.0)) <= 1
@@ -70,10 +78,14 @@ def test_dice_la_frase_una_vez_y_solo_pide_una_cosa(vida):
 
 def test_cada_cosa_con_su_frase_y_nunca_dos_veces_seguidas(vida):
     pedidos = []
-    for _ in range(40):
+    for vuelta in range(40):
         hasta_pedir(vida)
         pedidos.append(vida.peticion)
-        vida.atender()
+        # Tampoco repite la que se le pasó sin que le hicieran caso.
+        if vuelta % 2:
+            vida.atender()
+        else:
+            pasar(vida, 5 * 60)
     assert set(pedidos) == set(FRASES)
     assert all(a != b for a, b in zip(pedidos, pedidos[1:]))
 
@@ -113,10 +125,23 @@ def test_dormido_o_escondido_no_pide_ni_se_apena(vida, despierto, visible):
 
 def test_volver_de_suspension_cuenta_como_un_segundo():
     a, b = Vida(random.Random(5)), Vida(random.Random(5))
-    assert a.avanzar(8 * HORA, 12, True, True) is None
-    b.avanzar(1.0, 12, True, True)
+    assert a.avanzar(8 * HORA, True, True) is None
+    b.avanzar(1.0, True, True)
     assert a.humor == b.humor
     assert hasta_pedir(a) == hasta_pedir(b)
+
+
+def test_un_dt_negativo_no_cambia_nada():
+    a, b = Vida(random.Random(6)), Vida(random.Random(6))
+    assert a.avanzar(-8 * HORA, True, True) is None
+    assert a.humor == b.humor
+    assert hasta_pedir(a) == hasta_pedir(b)
+
+
+@pytest.mark.parametrize("humor, quiere", [(30, False), (29.9, True)])
+def test_umbral_de_tristeza(vida, humor, quiere):
+    vida.humor = humor
+    assert vida.quiere_mimos() is quiere
 
 
 @pytest.mark.parametrize("dt", PASOS)
@@ -155,7 +180,7 @@ def test_atender_no_sube_el_humor(vida):
 
 @pytest.mark.parametrize(
     "hora, esperado",
-    [(6, (0.6, 2.0)), (7, (1.2, 1.0)), (21, (1.2, 1.0)), (22, (0.6, 2.0)), (0, (0.6, 2.0))],
+    [(6, (0.6, 2.0)), (7, (1.2, 1.0)), (21, (1.2, 1.0)), (22, (0.6, 2.0)), (23, (0.6, 2.0)), (0, (0.6, 2.0))],
 )
 def test_horario(vida, hora, esperado):
     assert vida.horario(hora, True) == esperado

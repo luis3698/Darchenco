@@ -33,7 +33,7 @@ class Vida:
         self._resta_mimos = 0.0
         self._olvidar_peticion()
 
-    def avanzar(self, dt: float, hora: int, despierto: bool, visible: bool) -> str | None:
+    def avanzar(self, dt: float, despierto: bool, visible: bool) -> str | None:
         """Lo que quiere decir ahora, o None."""
         dt = min(max(dt, 0.0), DT_MAXIMO)
         a_la_vista = despierto and visible
