@@ -20,6 +20,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from darchenco import inicio
 from darchenco.ajustes import Ajustes, apartar, cargar, carpeta_datos, guardar, perro_actual
 from darchenco.estados import Estado
 from darchenco.globo import Globo
@@ -138,6 +139,7 @@ class Aplicacion(QObject):
         self.icono.microfono_pedido.connect(self.poner_microfono)
         self.icono.voz_pedida.connect(self.poner_voz)
         self.icono.hablarle_pedido.connect(self._hablarle)
+        self.icono.inicio_pedido.connect(self.poner_inicio)
         self.icono.menu.aboutToShow.connect(self._refrescar_menu)
         self._perro: tuple[str, str] | None = None  # el que se ve
         self._rechazado: tuple[str, str] | None = None  # al que le faltan dibujos
@@ -248,6 +250,7 @@ class Aplicacion(QObject):
         self.archivo_registro.setFormatter(
             logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
         logging.getLogger("darchenco").addHandler(self.archivo_registro)
+        logging.getLogger("darchenco").setLevel(logging.INFO)
 
     def _avisar_de_fallo(self) -> None:
         caja = QMessageBox(QMessageBox.Critical, "Darchenco", "Darchenco no ha podido arrancar.")
@@ -432,7 +435,9 @@ class Aplicacion(QObject):
     def iniciar_asistente(self) -> None:
         if os.environ.get("DARCHENCO_SIN_VOZ"):
             return
-        self.asistente = Asistente(self.ajustes.voz)
+        self.asistente = Asistente(self.ajustes)
+        self.asistente.ciudad_pedida.connect(
+            lambda ciudad: self.aplicar(replace(self.ajustes, ciudad=ciudad)))
         self.asistente.estado.connect(self._al_cambiar_asistente)
         self.asistente.dicho.connect(self._al_decir)
         self.asistente.fallo.connect(self._al_fallar_asistente)
@@ -474,11 +479,20 @@ class Aplicacion(QObject):
         if self.panel:
             self.panel.refrescar(self.ajustes, self._perro)
         if self.asistente:
-            self.asistente.con_voz = puesta
+            self.asistente.configurar(self.ajustes)
 
     def _al_tocar(self) -> None:
         if self.asistente and self.ajustes.microfono:
             self.asistente.atender()
+
+    def poner_inicio(self, puesto: bool) -> None:
+        try:
+            inicio.poner(puesto)
+        except OSError:
+            registro.warning("No se ha podido cambiar el inicio con Windows", exc_info=True)
+            self.decir("No he podido cambiarlo.")
+        if self.panel:
+            self.panel.inicio.setChecked(inicio.activado())
 
     def _hablarle(self) -> None:
         if not self.ajustes.microfono:
@@ -491,6 +505,7 @@ class Aplicacion(QObject):
     def _refrescar_menu(self) -> None:
         self.icono.microfono.setChecked(self.ajustes.microfono)
         self.icono.voz.setChecked(self.ajustes.voz)
+        self.icono.inicio.setChecked(inicio.activado())
         self.icono.refrescar(
             se_ve=self.ventana.isVisible(),
             volvera=self._pantalla_completa and not (self._oculto or self._no_molestar),
@@ -525,6 +540,7 @@ class Aplicacion(QObject):
             self.panel = Panel(self.ajustes, self._perro)
             self.panel.cambiado.connect(self.aplicar)
             self.panel.carpeta_pedida.connect(self._abrir_carpeta)
+            self.panel.inicio_pedido.connect(self.poner_inicio)
             self.panel.aviso.setVisible(self._por_guardar)
         if self.panel.isMinimized():
             self.panel.showNormal()
@@ -546,6 +562,8 @@ class Aplicacion(QObject):
                 ajustes = replace(ajustes, raza=anteriores.raza, color=anteriores.color)
                 self.ajustes = self.mascota.ajustes = ajustes
         self._guardar()
+        if self.asistente:
+            self.asistente.configurar(ajustes)
         if not ajustes.globo:
             self.globo.hide()
         if not ajustes.esconder_pantalla_completa:

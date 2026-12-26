@@ -19,9 +19,34 @@ class Falso:
     def abrir(self, que):
         self.hecho.append(("abrir", que))
 
-    def programas(self):
+    def programas(self, de_nuevo=False):
         return {"google chrome": "chrome.lnk", "spotify": "spotify.lnk",
-                "desinstalar spotify": "malo.lnk", "steam": "steam.lnk"}
+                "desinstalar spotify": "malo.lnk", "steam": "steam.lnk",
+                "adobe premiere pro": "premiere", "whatsapp": "whatsapp"}
+
+    def lanzar(self, identificador):
+        self.hecho.append(("abrir", identificador))
+
+    def ventanas(self):
+        return [(1, "Canción - Spotify Premium", "Spotify"), (2, "Gmail - Google Chrome", "chrome"),
+                (3, "carta.docx - Word", "WINWORD"), (4, "Steam", "steamwebhelper")]
+
+    def cerrar(self, hwnd):
+        self.hecho.append(("cerrar", hwnd))
+
+    def ventana_activa(self):
+        return 9
+
+    def ciudad(self):
+        return self.mi_ciudad
+
+    mi_ciudad = "Medellín"
+
+    def poner_ciudad(self, ciudad):
+        self.hecho.append(("ciudad", ciudad))
+
+    def clima(self, ciudad, manana):
+        return f"{ciudad}:{manana}"
 
     def bloquear(self):
         self.hecho.append(("bloquear", None))
@@ -87,3 +112,38 @@ def test_sin_ollama_lo_dice():
 
     mensajes = [{"role": "user", "content": "Cuéntame algo"}]
     assert "Ollama" in "".join(contestar(mensajes, Falso(), caido))
+
+
+@pytest.mark.parametrize("frase, hecho", [
+    ("Abre espotifai", [("abrir", "spotify.lnk")]),
+    ("Abre Premiere", [("abrir", "premiere")]),
+    ("Abre el programa de WhatsApp", [("abrir", "whatsapp")]),
+    ("Cierra Spotify", [("cerrar", 1)]),
+    ("Cierra el navegador", [("cerrar", 2)]),
+    ("Cierra Word", [("cerrar", 3)]),
+    ("Cierra Steam", [("cerrar", 4)]),
+    ("Cierra la ventana", [("cerrar", 9)]),
+    ("Cierra Photoshop", []),
+    ("Mi ciudad es Bogotá", [("ciudad", "Bogota")]),
+])
+def test_programas_y_ciudad(frase, hecho):
+    sistema = Falso()
+    assert ordenes.atender(frase, sistema, AHORA)
+    assert sistema.hecho == hecho
+
+
+@pytest.mark.parametrize("frase, respuesta", [
+    ("¿Qué clima hace?", "Medellín:False"),
+    ("¿Cómo está el clima en Cali?", "Cali:False"),
+    ("¿Va a llover mañana?", "Medellín:True"),
+    ("¿Qué tiempo hará mañana en Bogotá?", "Bogota:True"),
+    ("Dime el clima", "Medellín:False"),
+])
+def test_clima(frase, respuesta):
+    assert ordenes.atender(frase, Falso(), AHORA) == respuesta
+
+
+@pytest.mark.parametrize("frase", ["¿Cuánto tiempo falta?", "El clima laboral es bueno",
+                                   "¿Qué temperatura tiene el procesador?"])
+def test_no_es_el_clima(frase):
+    assert ordenes.atender(frase, Falso(), AHORA) is None

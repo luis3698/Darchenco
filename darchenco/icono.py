@@ -73,6 +73,7 @@ class Icono(QSystemTrayIcon):
     microfono_pedido = Signal(bool)
     voz_pedida = Signal(bool)
     hablarle_pedido = Signal()
+    inicio_pedido = Signal(bool)  # abrirse al encender Windows
 
     def __init__(self):
         super().__init__()
@@ -100,6 +101,9 @@ class Icono(QSystemTrayIcon):
         self.voz.triggered.connect(self.voz_pedida)
         self.menu.addAction("Permisos (próximamente)").setEnabled(False)
         self.menu.addSeparator()
+        self.inicio = self.menu.addAction("Iniciar con Windows")
+        self.inicio.setCheckable(True)
+        self.inicio.triggered.connect(self.inicio_pedido)
         self.ajustes = self._accion("Ajustes", self.ajustes_pedidos)
         self.salir = self._accion("Salir", self.salida_pedida)
         self.setContextMenu(self.menu)

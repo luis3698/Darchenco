@@ -14,7 +14,9 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from rapidfuzz import fuzz, process
+from rapidfuzz import fuzz
+
+from darchenco.habla import clima, programas
 
 DIAS = "lunes martes miércoles jueves viernes sábado domingo".split()
 MESES = ("enero febrero marzo abril mayo junio julio agosto septiembre octubre "
@@ -31,14 +33,25 @@ CONOCIDOS = {
     "configuracion": "ms-settings:", "administrador de tareas": "taskmgr.exe",
 }
 APODOS = {"navegador": ("google chrome", "microsoft edge", "firefox"),
-          "chrome": ("google chrome",), "word": ("word",), "excel": ("excel",)}
-AYUDA = ("Puedo decirte la hora o el día, abrir programas, subir o bajar el volumen, "
+          "chrome": ("google chrome",), "edge": ("microsoft edge",)}
+# Nombre del ejecutable cuando no se parece a como se le llama.
+PROCESOS = {"navegador": ("chrome", "msedge", "firefox"), "google chrome": ("chrome",),
+            "edge": ("msedge",), "microsoft edge": ("msedge",), "word": ("winword",),
+            "powerpoint": ("powerpnt",), "bloc de notas": ("notepad",),
+            "explorador": ("explorer",), "explorador de archivos": ("explorer",),
+            "visual studio code": ("code",), "administrador de tareas": ("taskmgr",)}
+AYUDA = ("Puedo decirte la hora, el día o el clima, abrir y cerrar programas, subir o bajar el volumen, "
          "pausar la música, buscar en internet, decirte cómo va el equipo o bloquearlo. "
          "Y si no es una orden, charlamos.")
 
 
 class Sistema:
-    """Lo único que toca Windows."""
+    """Lo único que toca Windows y la red fuera de la IA."""
+
+    def __init__(self, ciudad=lambda: "", poner_ciudad=lambda c: None):
+        self.ciudad = ciudad
+        self.poner_ciudad = poner_ciudad
+        self._instalados: dict[str, str] = {}
 
     def tecla(self, codigo: int) -> None:
         for suelta in (0, 2):
@@ -50,15 +63,26 @@ class Sistema:
         else:
             os.startfile(que)
 
-    def programas(self) -> dict[str, str]:
-        """Los accesos directos del menú Inicio: nombre llano y ruta."""
-        encontrados = {}
-        for base in ("APPDATA", "PROGRAMDATA"):
-            if raiz := os.environ.get(base):
-                carpeta = Path(raiz, "Microsoft", "Windows", "Start Menu", "Programs")
-                for acceso in carpeta.rglob("*.lnk"):
-                    encontrados[llano(acceso.stem)] = str(acceso)
-        return encontrados
+    def programas(self, de_nuevo: bool = False) -> dict[str, str]:
+        """Nombre llano e identificador de cada programa instalado."""
+        if de_nuevo or not self._instalados:
+            self._instalados = {llano(n): i for n, i in programas.instalados().items()}
+        return self._instalados
+
+    def lanzar(self, identificador: str) -> None:
+        programas.lanzar(identificador)
+
+    def ventanas(self):
+        return programas.ventanas()
+
+    def cerrar(self, hwnd: int) -> None:
+        programas.cerrar(hwnd)
+
+    def ventana_activa(self) -> int:
+        return ctypes.windll.user32.GetForegroundWindow()
+
+    def clima(self, ciudad: str, manana: bool) -> str:
+        return clima.consultar(ciudad, manana)
 
     def bloquear(self) -> None:
         ctypes.windll.user32.LockWorkStation()
@@ -95,22 +119,68 @@ def fecha(ahora: datetime) -> str:
             f"de {ahora.year}.")
 
 
+def buscar(nombre: str, candidatos) -> str | None:
+    """El programa que mejor responde a ese nombre, aunque se haya oído regular."""
+    candidatos = [c for c in candidatos if "desinstalar" not in c and "uninstall" not in c]
+    for buscado in (nombre, *APODOS.get(nombre, ())):
+        if buscado in candidatos:
+            return buscado
+    enteros = [c for c in candidatos if re.search(rf"\b{re.escape(nombre)}\b", c)]
+    if enteros:
+        return min(enteros, key=len)
+    if len(nombre) < 4:
+        return None
+    junto = nombre.replace(" ", "")
+    parecido, mejor = max(((fuzz.ratio(junto, c.replace(" ", "")), c) for c in candidatos),
+                          default=(0, None))
+    return mejor if parecido >= 72 else None
+
+
 def _abrir(nombre: str, sistema) -> str:
     if destino := CONOCIDOS.get(nombre):
         sistema.abrir(destino)
         return f"Abriendo {nombre}."
-    programas = sistema.programas()
-    for buscado in APODOS.get(nombre, (nombre,)):
-        hallado = buscado if buscado in programas else None
-        if not hallado:
-            # La desinstalación de un programa suele llevar su mismo nombre.
-            candidatos = [p for p in programas if "desinstalar" not in p and "uninstall" not in p]
-            mejor = process.extractOne(buscado, candidatos, scorer=fuzz.WRatio, score_cutoff=88)
-            hallado = mejor and mejor[0]
-        if hallado:
-            sistema.abrir(programas[hallado])
-            return f"Abriendo {hallado}."
-    return f"No encuentro ningún programa que se llame {nombre}."
+    instalados = sistema.programas()
+    hallado = buscar(nombre, instalados)
+    if not hallado:  # puede que se acabe de instalar
+        instalados = sistema.programas(de_nuevo=True)
+        hallado = buscar(nombre, instalados)
+    if not hallado:
+        return f"No encuentro ningún programa que se llame {nombre}."
+    sistema.lanzar(instalados[hallado])
+    return f"Abriendo {hallado}."
+
+
+def _cerrar(nombre: str, sistema) -> str:
+    """Primero por el programa y, si ninguno coincide, por el título de la ventana."""
+    ventanas = sistema.ventanas()
+    ejecutables = PROCESOS.get(nombre, (nombre.replace(" ", ""),))
+    hallan = [h for h, _, programa in ventanas
+              if any(fuzz.ratio(llano(programa).replace(" ", ""), e) >= 80 for e in ejecutables)]
+    if not hallan:
+        hallan = [h for h, titulo, _ in ventanas
+                  if re.search(rf"\b{re.escape(nombre)}\b", llano(titulo))]
+    if not hallan:
+        return f"No veo ninguna ventana de {nombre}."
+    for hwnd in hallan:
+        sistema.cerrar(hwnd)
+    return f"Cerrando {nombre}."
+
+
+def _clima(frase: str, sistema) -> str | None:
+    cuando = r"(?: (?:para |el dia de )?(?P<cuando>hoy|manana))?"
+    donde = r"(?: en (?P<donde>.+?))?"
+    patron = (r"(?:(?:dime |dame |consulta |sabes )?(?:(?:como|que tal) (?:esta|va|estara) el (?:clima|tiempo)|"
+              r"(?:que|como) (?:clima|tiempo) (?:hace|esta|hay|va a hacer|hara)|"
+              r"(?:el )?(?:clima|pronostico)(?: del tiempo)?|va a llover|"
+              r"(?:cuantos grados|que temperatura) (?:hace|hay)))")
+    m = re.fullmatch(patron + cuando + donde + cuando.replace("cuando", "despues"), frase)
+    if not m:
+        return None
+    ciudad = m["donde"] or sistema.ciudad()
+    if not ciudad:
+        return "Todavía no sé tu ciudad. Dime: mi ciudad es, y el nombre."
+    return sistema.clima(ciudad.title(), "manana" in (m["cuando"], m["despues"]))
 
 
 _PEDIR = r"(?:(?:oye|por favor|puedes|podrias|me puedes|quiero que) )*"
@@ -151,8 +221,19 @@ def atender(texto: str, sistema, ahora: datetime | None = None) -> str | None:
     if m := es(r"(?:busca|buscar|buscame|investiga) (?:en (?:internet|google) )?(.+)"):
         sistema.abrir("https://www.google.com/search?q=" + quote_plus(m[1]))
         return f"Te busco {m[1]}."
-    if m := es(r"(?:abre|abrir|abreme|inicia|ejecuta) (?:(?:el|la|los|las) )?(.+)"):
+    if m := es(r"mi ciudad es (.+)"):
+        sistema.poner_ciudad(m[1].title())
+        return f"Anotado: {m[1].title()}."
+    if respuesta := _clima(frase, sistema):
+        return respuesta
+    if es(r"(?:cierra|cerrar|cierre|sierra) (?:la |esta )(?:ventana|pestana actual)"):
+        sistema.cerrar(sistema.ventana_activa())
+        return "Cerrada."
+    articulo = r" (?:(?:el|la|los|las) )?(?:(?:programa|aplicacion|juego) (?:de )?)?(.+)"
+    if m := es(r"(?:abre|abrir|abreme|abra|habre|abri|inicia|ejecuta|lanza)" + articulo):
         return _abrir(m[1], sistema)
+    if m := es(r"(?:cierra|cerrar|cierrame|cierre|sierra|cerra)" + articulo):
+        return _cerrar(m[1], sistema)
     if es(r"(?:bloquea|bloquear) (?:el |la )?(?:pc|equipo|computadora|computador|ordenador|pantalla)"):
         sistema.bloquear()
         return "Bloqueando."

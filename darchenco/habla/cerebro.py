@@ -2,6 +2,7 @@
 import json
 import re
 from collections.abc import Iterable, Iterator
+from datetime import datetime
 
 import httpx
 
@@ -14,6 +15,11 @@ INSTRUCCION = (
     "Jarvis, eficiente, educado y con humor. Contesta siempre en español, sin emojis ni listas. "
     "Límite estricto: como máximo dos frases cortas."
 )
+
+def instruccion() -> str:
+    return (f"{INSTRUCCION} No inventes datos del PC, del clima ni de internet, y no digas que "
+            f"has hecho algo que no has hecho. Ahora es {datetime.now():%d/%m/%Y %H:%M}.")
+
 
 # Solo con espacio detrás, para no partir "3.5".
 FIN_DE_ORACION = re.compile(r"(?<=[.?!…])\s+")
@@ -35,18 +41,21 @@ def cortar_oraciones(trozos: Iterable[str]) -> Iterator[str]:
         yield pendiente.strip()
 
 
-def responder(mensajes: list[dict], cliente: httpx.Client) -> Iterator[str]:
+def responder(mensajes: list[dict], cliente: httpx.Client,
+              modelo: str = MODELO) -> Iterator[str]:
     """Fragmentos de la respuesta según los va generando Ollama.
 
     `mensajes` lleva solo los turnos de usuario y asistente.
     """
     peticion = {
-        "model": MODELO,
-        "messages": [{"role": "system", "content": INSTRUCCION}, *mensajes],
+        "model": modelo,
+        "messages": [{"role": "system", "content": instruccion()}, *mensajes],
         "stream": True,
         "keep_alive": SIGUE_CARGADO,
         "options": {"num_ctx": NUM_CTX},
     }
+    if not modelo.startswith("dolphin"):
+        peticion["think"] = False  # pensar en voz baja tarda demasiado para conversar
     try:
         with cliente.stream("POST", "/api/chat", json=peticion) as respuesta:
             if respuesta.is_error:

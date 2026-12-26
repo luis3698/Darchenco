@@ -165,7 +165,7 @@ def test_el_menu_tiene_todo_en_orden(darchenco):
     assert textos(menu) == [
         "Ocultar a Darchenco", "No molestar", "Dormir", "Ver animaciones",
         "Hablarle ahora", "Micrófono", "Voz", "Permisos (próximamente)",
-        "Ajustes", "Salir"]
+        "Iniciar con Windows", "Ajustes", "Salir"]
     for accion in menu.actions():
         assert accion.isEnabled() != accion.text().endswith("(próximamente)")
 
