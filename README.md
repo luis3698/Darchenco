@@ -385,3 +385,7 @@ uv run python docs/crear_imagenes.py
 **Luis Gerardo Mancilla**, Ingeniero de Sistemas.
 
 [Portafolio](https://luis3698.github.io/responsive-personal-portfolio/) · [GitHub](https://github.com/luis3698)
+
+## Licencia
+
+[MIT](LICENSE) © Luis Gerardo Mancilla
