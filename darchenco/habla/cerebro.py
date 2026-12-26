@@ -11,9 +11,10 @@ MODELO = "dolphin3"
 NUM_CTX = 4096
 SIGUE_CARGADO = "5m"  # después libera la gráfica, para los juegos
 INSTRUCCION = (
-    "Te llamas Darchenco. Tu papel: un perrito shiba que ayuda a Luis en su PC, al estilo de "
-    "Jarvis, eficiente, educado y con humor. Contesta siempre en español, sin emojis ni listas. "
-    "Límite estricto: como máximo dos frases cortas."
+    "Eres un asistente de voz para el PC de Luis y te llamas Darchenco. Responde en español "
+    "directo y exacto a lo que te preguntan, con amabilidad y un toque de humor. Tus respuestas "
+    "se leen en voz alta: una o dos frases cortas, sin emojis, listas ni símbolos. Si no sabes "
+    "algo, dilo."
 )
 
 def instruccion() -> str:
@@ -52,7 +53,7 @@ def responder(mensajes: list[dict], cliente: httpx.Client,
         "messages": [{"role": "system", "content": instruccion()}, *mensajes],
         "stream": True,
         "keep_alive": SIGUE_CARGADO,
-        "options": {"num_ctx": NUM_CTX},
+        "options": {"num_ctx": NUM_CTX, "temperature": 0.6},
     }
     if not modelo.startswith("dolphin"):
         peticion["think"] = False  # pensar en voz baja tarda demasiado para conversar

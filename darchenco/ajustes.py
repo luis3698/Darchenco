@@ -39,7 +39,7 @@ class Ajustes:
     voz: bool = True
     ciudad: str = ""
     oido_preciso: bool = False
-    modelo_local: str = "dolphin3:latest"
+    modelo_local: str = "qwen3.5:4b"
     en_linea: str = ""  # vacío: solo el modelo local
 
 
