@@ -263,6 +263,20 @@ def test_agarrarla_de_su_boca_no_se_la_quita(escena):
     assert escena.hasta_acabar() == pytest.approx(20, abs=0.3)
 
 
+def test_insistir_en_agarrarla_de_su_boca_no_lo_deja_parado(escena):
+    escena.j.empezar(Actividad.PELOTA)
+    escena.paso()
+    pelota = escena.objeto("pelota")
+    escena.j.lanzar_pelota(1500, 0)
+    escena.hasta(lambda: pelota.en_boca)
+
+    def sigue_en_la_boca():
+        pelota.agarrada = pelota.en_boca
+        return not pelota.en_boca
+    escena.hasta(sigue_en_la_boca, 20)
+    assert escena.j.actividad == Actividad.PELOTA
+
+
 @pytest.mark.parametrize("acabar", [
     lambda e: e.j.parar(),
     lambda e: (e.m.agarrar(), e.paso()),

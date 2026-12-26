@@ -133,3 +133,14 @@ def test_cada_objeto_es_unico():
     """Dos iguales en el mismo sitio no se confunden y sirven de clave."""
     a, b = Objeto("hueso", 1, 2), Objeto("hueso", 1, 2)
     assert a != b and len({a, b}) == 2
+
+
+def test_agarrarla_un_instante_le_quita_la_velocidad():
+    p = lanzada(1500, -900)
+    p.avanzar(0.1, AREA)
+    x = p.x
+    p.agarrar()
+    assert p.agarrada
+    p.agarrada = False  # antes del siguiente fotograma
+    p.avanzar(0.1, AREA)
+    assert p.x == x and not p.quieta  # solo cae

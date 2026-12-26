@@ -62,6 +62,11 @@ class Pelota(Objeto):
     def quieta(self) -> bool:
         return not (self.agarrada or self._en_el_aire or self._vx or self._vy)
 
+    def agarrar(self) -> None:
+        """La para ya: si la suelta antes del siguiente fotograma, solo cae."""
+        self.parar()
+        self.agarrada = True
+
     def lanzar(self, vx: float, vy: float) -> None:
         self._vx, self._vy = (
             min(max(v, -VELOCIDAD_MAXIMA), VELOCIDAD_MAXIMA) for v in (vx, vy)

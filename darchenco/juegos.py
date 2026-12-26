@@ -110,7 +110,8 @@ class Juegos:
 
     def _seguir_guion(self) -> Actividad | None:
         pelota = self._buscar("pelota")
-        if not (pelota and pelota.agarrada):  # con ella en la mano no corre ningún plazo
+        # Con ella en la mano no corre ningún plazo; de la boca no se le quita.
+        if not (pelota and pelota.agarrada and not pelota.en_boca):
             self._reloj += self._dt
         # Agarrarlo o mandarlo a dormir manda más que el juego.
         m = self.mascota
