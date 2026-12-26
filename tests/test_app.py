@@ -14,13 +14,15 @@ from PySide6.QtGui import QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from darchenco import ajustes as modulo_ajustes
-from darchenco import app, icono, panel, razas
+from darchenco import app, compania, icono, panel, razas
 from darchenco.ajustes import Ajustes, cargar, guardar
 from darchenco.estados import Estado
 from darchenco.globo import Globo
+from darchenco.juegos import Actividad
 from darchenco.razas import Raza
 from darchenco.superficies import Rect, Ventana
 from darchenco.ventana import VentanaPerrito
+from darchenco.ventana_objeto import VentanaObjeto, leer_boca
 
 NAVIDAD, SAN_ESTEBAN = date(2026, 12, 25), date(2026, 12, 26)
 DOS_PERROS = {
@@ -77,6 +79,8 @@ class Mundo:
         self.listados = 0
         self.excluidas = set()
         self.pantalla_completa = False
+        self.hora = 12
+        self.puntero = (300.0, 200.0)
 
     def listar_ventanas(self, excluir):
         self.listados += 1
@@ -107,6 +111,8 @@ def arrancar(qapp, monkeypatch, tmp_path, mundo):
     monkeypatch.setattr(app, "VentanaPerrito", VentanaSinVerse)
     monkeypatch.setattr(app, "Globo", sin_verse(Globo))
     monkeypatch.setattr(app, "Panel", PanelSinVerse)
+    monkeypatch.setattr(compania, "VentanaObjeto", sin_verse(VentanaObjeto))
+    monkeypatch.setattr(compania, "puntero", lambda: mundo.puntero)
     monkeypatch.setattr(icono.Icono, "setVisible", lambda self, ver: None)
     monkeypatch.setattr(icono.Icono, "hay_bandeja", lambda self: True)
     abiertas = []
@@ -114,7 +120,8 @@ def arrancar(qapp, monkeypatch, tmp_path, mundo):
     def arrancar(ajustes=None):
         if ajustes:
             guardar(ajustes)
-        a = app.Aplicacion([], reloj=lambda: mundo.ahora, hoy=lambda: mundo.dia)
+        a = app.Aplicacion([], reloj=lambda: mundo.ahora, hoy=lambda: mundo.dia,
+                           hora=lambda: mundo.hora)
         abiertas.append(a)
         assert a.reservar()
         a.preparar()
@@ -161,9 +168,11 @@ def raton(a, tipo, boton=Qt.LeftButton, pulsados=Qt.NoButton):
 
 
 def test_el_menu_tiene_todo_en_orden(darchenco):
+    darchenco.aplicar(Ajustes(cama=True))
     menu = abrir_menu(darchenco).menu
     assert textos(menu) == [
-        "Ocultar a Darchenco", "No molestar", "Dormir", "Ver animaciones",
+        "Ocultar a Darchenco", "No molestar", "Jugar", "Trucos", "Dar de comer", "Dar agua",
+        "A la cama", "Dormir", "Ver animaciones",
         "Micrófono (próximamente)", "Voz (próximamente)", "Permisos (próximamente)",
         "Ajustes", "Salir"]
     for accion in menu.actions():
@@ -468,7 +477,8 @@ def test_el_tabulador_recorre_los_controles_en_orden(ajustes_abiertos):
 
 
 def test_la_rueda_no_cambia_ajustes(darchenco, ajustes_abiertos):
-    for control in (ajustes_abiertos.velocidad, ajustes_abiertos.minutos):
+    for control in (ajustes_abiertos.velocidad, ajustes_abiertos.minutos,
+                    ajustes_abiertos.sitio_cama):
         QApplication.sendEvent(control, QWheelEvent(
             QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, 120), Qt.NoButton, Qt.NoModifier,
             Qt.NoScrollPhase, False))
@@ -982,3 +992,588 @@ def test_la_cara_se_recorta_de_su_propio_dibujo():
     # Un píxel de la frente, opaco en los dos.
     assert cara.pixelColor(12, 8).alpha() == 255
     assert cara.pixelColor(12, 8) == original.pixelColor(32, 11)
+
+
+# Juegos y objetos
+
+
+SOLO = Ajustes(juegos=False, pide_cosas=False, minutos_dormir=120)  # nada por su cuenta
+
+
+def objetos(a):
+    """Los nombres de los objetos que se ven, según sus ventanas."""
+    return sorted(v.nombre for v in a.compania.ventanas if v.isVisible())
+
+
+def objeto(a, nombre):
+    return next(o for o in a.compania.juegos.objetos if o.nombre == nombre)
+
+
+def hasta(a, mundo, listo, segundos=60):
+    for _ in range(segundos * 20):
+        if listo():
+            return
+        pasar(a, mundo, 0.05)
+    pytest.fail(f"no ocurrió en {segundos} s")
+
+
+def segundos(a, mundo, cuantos):
+    """Pasa el tiempo solo para lo que se mira cada segundo."""
+    for _ in range(cuantos):
+        mundo.ahora += 1
+        a.cada_segundo()
+
+
+def pedir(a, que):
+    """Le entran ganas de algo ahora mismo."""
+    a.compania.vida._anterior = None
+    a.compania.vida._azar.choice = lambda _: que
+    a.compania.vida._resta = 0
+    a.cada_segundo()
+
+
+def clic(a):
+    raton(a, QEvent.MouseButtonPress, pulsados=Qt.LeftButton)
+    raton(a, QEvent.MouseButtonRelease)
+
+
+def opciones(i):
+    """Cada opción del menú y la actividad que inicia."""
+    return dict(zip(Actividad, (
+        i.jugar.actions()[1], i.jugar.actions()[0], i.hueso, i.comer, i.beber, i.cama,
+        *i.trucos.actions())))
+
+
+def test_el_menu_de_juegos_y_trucos(arrancar):
+    i = abrir_menu(arrancar(SOLO))
+    assert textos(i.jugar) == ["Lanzar la pelota", "Perseguir el cursor", "Esconder un hueso"]
+    assert textos(i.trucos) == ["Dar la pata", "Rodar", "Hacerse el muerto"]
+
+
+@pytest.mark.parametrize("actividad", Actividad)
+def test_cada_opcion_del_menu_inicia_su_actividad(arrancar, actividad):
+    a = arrancar(replace(SOLO, cama=True))
+    opciones(abrir_menu(a))[actividad].trigger()
+    assert a.compania.juegos.actividad == actividad
+    assert a.temporizador.interval() == 33
+
+
+def test_sin_cama_no_se_ofrece_y_escondido_no_se_ofrece_nada(arrancar):
+    a = arrancar(SOLO)
+    i = abrir_menu(a)
+    assert not i.cama.isVisible() and i.comer.isEnabled()
+    a.aplicar(replace(SOLO, cama=True))
+    abrir_menu(a)
+    assert i.cama.isVisible() and i.cama.isEnabled()
+    a.ocultar()
+    abrir_menu(a)
+    for cosa in (i.jugar, i.trucos, i.comer, i.beber, i.cama):
+        assert not cosa.isEnabled()
+
+
+def test_con_un_hueso_enterrado_se_ofrece_buscarlo(arrancar, mundo):
+    a = arrancar(SOLO)
+    abrir_menu(a).hueso.trigger()
+    hasta(a, mundo, lambda: a.compania.juegos.actividad is None)
+    assert objetos(a) == ["monton"]
+    assert abrir_menu(a).hueso.text() == "Buscar el hueso"
+    a.icono.hueso.trigger()
+    hasta(a, mundo, lambda: a.compania.juegos.actividad is None)
+    assert objetos(a) == [] and abrir_menu(a).hueso.text() == "Esconder un hueso"
+
+
+def test_lo_que_se_pide_en_el_aire_empieza_al_caer(arrancar, mundo):
+    a = arrancar(SOLO)
+    a.mascota.agarrar()
+    a.mascota.mover(600, 300)
+    a.mascota.soltar()
+    a.compania.empezar(Actividad.PATA)
+    pasar(a, mundo, 0.1)
+    assert a.compania.juegos.actividad is None
+    hasta(a, mundo, lambda: a.mascota.estado == Estado.PATA, 5)
+
+
+def test_lanzar_la_pelota_con_el_raton(arrancar, mundo):
+    a = arrancar(SOLO)
+    abrir_menu(a).jugar.actions()[0].trigger()
+    pasar(a, mundo, 0.1)
+    [ventana] = a.compania.ventanas
+    pelota = objeto(a, "pelota")
+    inicio = QPointF(pelota.x, pelota.y - 5)
+
+    def raton_en(tipo, punto, boton, pulsados):
+        QApplication.sendEvent(ventana, QMouseEvent(
+            tipo, QPointF(ventana.mapFromGlobal(punto)), punto, boton, pulsados, Qt.NoModifier))
+    raton_en(QEvent.MouseButtonPress, inicio, Qt.LeftButton, Qt.LeftButton)
+    for i in range(1, 5):
+        mundo.ahora += 0.03
+        raton_en(QEvent.MouseMove, inicio - QPointF(20 * i, 30 * i), Qt.NoButton, Qt.LeftButton)
+        a.paso()
+    assert pelota.agarrada
+    raton_en(QEvent.MouseButtonRelease, inicio - QPointF(80, 120), Qt.LeftButton, Qt.NoButton)
+    assert not pelota.agarrada
+    x = pelota.x
+    pasar(a, mundo, 0.1)
+    assert pelota.x < x - 30
+    hasta(a, mundo, lambda: pelota.en_boca)
+
+
+def test_jugando_va_a_30_pasos_aunque_este_quieto(arrancar, mundo):
+    a = arrancar(SOLO)
+    a.compania.empezar(Actividad.PELOTA)
+    pasar(a, mundo, 5)
+    assert a.mascota.estado == Estado.QUIETO and a.temporizador.interval() == 33
+    pasar(a, mundo, 17)
+    assert a.temporizador.interval() == 100
+
+
+def test_dormido_con_la_cama_a_la_vista_sigue_a_4_pasos(arrancar, mundo):
+    a = arrancar(replace(SOLO, cama=True))
+    a.mascota.agarrar()
+    a.mascota.mover(a._area.width() * 0.9, 9999)
+    a.mascota.soltar()
+    pasar(a, mundo, 0.1)
+    a.mascota.dormir()
+    pasar(a, mundo, 1)
+    assert a.temporizador.interval() == 250 and objetos(a) == ["cama"]
+
+
+def volando(a, mundo):
+    a.compania.empezar(Actividad.PELOTA)
+    pasar(a, mundo, 0.1)
+    a.compania.juegos.lanzar_pelota(200, -900)
+    pasar(a, mundo, 0.1)
+    assert objetos(a) == ["cama", "pelota"]
+
+
+def completa(a, mundo):
+    mundo.pantalla_completa = True
+    a.cada_segundo()
+
+
+def volver(a, mundo):
+    mundo.pantalla_completa = False
+    a.mostrar()
+
+
+@pytest.mark.parametrize("esconder", [
+    lambda a, mundo: a.ocultar(), lambda a, mundo: a.poner_no_molestar(True), completa,
+], ids=["ocultar", "no_molestar", "pantalla_completa"])
+def test_al_esconderse_se_van_las_cosas_y_al_volver_solo_queda_la_cama(
+        arrancar, mundo, esconder):
+    a = arrancar(replace(SOLO, cama=True))
+    volando(a, mundo)
+    objeto(a, "pelota").agarrada = True
+    esconder(a, mundo)
+    assert not a.ventana.isVisible() and a.compania.ventanas == []
+    assert a.compania.juegos.actividad is None and a.mascota.ocupado is False
+    volver(a, mundo)
+    assert a.ventana.isVisible() and objetos(a) == ["cama"]
+    assert a.compania.juegos.actividad is None
+
+
+@pytest.mark.parametrize("opcion", ["comer", "dormir"])
+def test_si_se_esconde_con_el_menu_abierto_la_opcion_ya_no_vale(arrancar, mundo, opcion):
+    a = arrancar(replace(SOLO, cama=True))
+    i = abrir_menu(a)
+    completa(a, mundo)
+    getattr(i, opcion).trigger()
+    assert a.compania.juegos.actividad is None
+    volver(a, mundo)
+    pasar(a, mundo, 0.1)
+    assert a.compania.juegos.actividad is None and objetos(a) == ["cama"]
+
+
+def test_los_objetos_no_salen_antes_que_el_perrito(arrancar, mundo):
+    a = arrancar(replace(SOLO, cama=True))
+    a.ocultar()
+    a.paso()  # uno que llegue tarde
+    a.aplicar(replace(a.ajustes, cama_x=0.2))
+    assert a.compania.ventanas == []
+
+
+def test_al_salir_no_queda_ninguna_ventana(arrancar, mundo, qapp):
+    a = arrancar(replace(SOLO, cama=True))
+    volando(a, mundo)
+    a.abrir_ajustes()
+    a.cerrar()
+    a.mostrar()
+    assert [v for v in qapp.topLevelWidgets() if v.isVisible()] == []
+
+
+def test_otra_copia_a_mitad_de_un_juego_no_lo_corta(arrancar, mundo):
+    a = arrancar(SOLO)
+    a.compania.empezar(Actividad.PELOTA)
+    a.mostrar()
+    assert a.compania.juegos.actividad == Actividad.PELOTA
+
+
+def test_las_ventanas_de_los_objetos_son_propias(arrancar, mundo):
+    a = arrancar(replace(SOLO, cama=True))
+    volando(a, mundo)
+    pasar(a, mundo, 0.3)
+    a.cada_segundo()
+    suyas = {int(v.winId()) for v in a.compania.ventanas}
+    assert len(suyas) == 2
+    assert suyas < mundo.excluidas and suyas < mundo.excluidas_completa
+
+
+def test_al_cambiar_de_perro_el_juego_sigue_en_la_boca_nueva(arrancar, mundo):
+    a = arrancar(SOLO)
+    a.compania.empezar(Actividad.HUESO)
+    pasar(a, mundo, 0.1)
+    a.aplicar(replace(a.ajustes, raza="salchicha", color="negro_y_fuego"))
+    [ventana] = a.compania.ventanas
+    assert a.compania.juegos.actividad == Actividad.HUESO and a.mascota.raza == "salchicha"
+    assert ventana._boca == leer_boca("salchicha") != leer_boca("shiba")
+    assert a.ventana.geometry().intersects(ventana.geometry())
+
+
+def test_cambiar_de_tamano_a_mitad_de_un_juego(arrancar, mundo):
+    a = arrancar(replace(SOLO, cama=True))
+    volando(a, mundo)
+    for tamano in (3, 1):
+        a.aplicar(replace(a.ajustes, tamano=tamano))
+        assert {v.nombre: v.width() for v in a.compania.ventanas} == {
+            "cama": 56 * tamano, "pelota": 12 * tamano}
+    assert a.compania.juegos.actividad == Actividad.PELOTA
+
+
+def test_restablecer_los_ajustes_recoge_la_cama_y_no_corta_el_juego(arrancar, mundo):
+    a = arrancar(replace(SOLO, cama=True, tamano=3))
+    volando(a, mundo)
+    a.aplicar(Ajustes())
+    assert objetos(a) == ["pelota"] and a.compania.juegos.actividad == Actividad.PELOTA
+
+
+def test_si_encoge_la_pantalla_todo_queda_dentro(arrancar, mundo, monkeypatch):
+    a = arrancar(replace(SOLO, cama=True, cama_x=1.0))
+    volando(a, mundo)
+    zona = QRect(0, 0, 800, 500)
+    monkeypatch.setattr(a, "_zona", lambda: zona)
+    pasar(a, mundo, 0.1)
+    assert len(a.compania.ventanas) == 2
+    for v in (a.ventana, *a.compania.ventanas):
+        assert zona.contains(v.geometry())
+
+
+@pytest.mark.parametrize("cuando", ["siempre", "a_medias"])
+def test_un_fallo_en_los_juegos_se_apunta_y_el_perrito_sigue(
+        arrancar, mundo, monkeypatch, caplog, cuando):
+    a = arrancar(replace(SOLO, paseo="mucho"))
+    a.compania.empezar(Actividad.COMER)
+    pasar(a, mundo, 0.2)
+
+    def falla(*_):
+        raise RuntimeError("juego roto")
+    monkeypatch.setattr(a.compania.juegos,
+                        "avanzar" if cuando == "siempre" else "_seguir_guion", falla)
+    pasar(a, mundo, 40)
+    assert caplog.text.count("juego roto") == 2  # el mensaje y su traza, una vez
+    assert a.mascota.ocupado is False and a.mascota.andado > 0
+    assert a.ventana.isVisible() and objetos(a) == []
+
+
+def test_un_objeto_sin_dibujo_se_apunta_una_vez_y_se_sigue_sin_el(
+        arrancar, mundo, monkeypatch, caplog):
+    a = arrancar(replace(SOLO, cama=True))
+    pasar(a, mundo, 0.1)
+    original = compania.VentanaObjeto
+
+    def sin_cuenco(objeto, *resto):
+        if objeto.nombre == "cuenco_comida":
+            raise ValueError("cuenco_comida.png falta")
+        return original(objeto, *resto)
+    monkeypatch.setattr(compania, "VentanaObjeto", sin_cuenco)
+    for _ in range(2):
+        a.compania.empezar(Actividad.COMER)
+        pasar(a, mundo, 0.3)
+        assert a.mascota.estado == Estado.COMER and objetos(a) == ["cama"]
+        pasar(a, mundo, 7)
+    assert caplog.text.count("cuenco_comida.png falta") == 2  # el mensaje y su traza
+
+
+def test_cada_cosa_se_ordena_detras_o_delante_del_perrito(arrancar, mundo, monkeypatch):
+    ordenes = []
+    monkeypatch.setattr(compania, "ordenar", lambda *a: ordenes.append(a))
+    a = arrancar(replace(SOLO, cama=True))
+    volando(a, mundo)
+    hwnd = {v.nombre: int(v.winId()) for v in a.compania.ventanas}
+    assert ordenes[-1] == ([hwnd["cama"]], int(a.ventana.winId()), [hwnd["pelota"]])
+    cuantas = len(ordenes)
+    pasar(a, mundo, 0.5)
+    assert len(ordenes) == cuantas  # no en cada paso
+    clic(a)
+    assert len(ordenes) == cuantas + 1
+    a.cada_segundo()
+    assert len(ordenes) == cuantas + 2
+
+
+# Lo que hace por su cuenta
+
+
+def paseos(a, veces=400):
+    return [a.mascota.al_pasear() and a.compania.juegos.actividad for _ in range(veces)]
+
+
+def test_uno_de_cada_cuatro_paseos_es_un_juego(arrancar):
+    a = arrancar(replace(SOLO, juegos=True))
+    a.compania._azar.seed(1)
+    hechos = paseos(a)
+    assert {h for h in hechos if h} == {Actividad.CURSOR, Actividad.HUESO}
+    assert 70 <= sum(map(bool, hechos)) <= 130
+
+
+def test_sin_jugar_por_su_cuenta_solo_pasea(arrancar):
+    a = arrancar(SOLO)
+    assert not any(paseos(a))
+    assert a.compania.juegos.actividad is None
+
+
+def test_un_fallo_al_elegir_juego_no_le_quita_el_paseo(arrancar, mundo, monkeypatch, caplog):
+    a = arrancar(replace(SOLO, juegos=True, paseo="mucho"))
+
+    def falla(_):
+        raise RuntimeError("sin suerte")
+    monkeypatch.setattr(a.compania.juegos, "empezar", falla)
+    a.compania._azar.random = lambda: 0.0
+    pasar(a, mundo, 120)
+    assert a.mascota.andado > 0 and "sin suerte" in caplog.text
+
+
+# Cama
+
+
+def en_la_cama(a):
+    return a.mascota.estado == Estado.DORMIR and a.mascota.x == pytest.approx(
+        a._area.x() + a.ajustes.cama_x * a._area.width(), abs=1)
+
+
+def test_al_dormirse_va_antes_a_la_cama(arrancar, mundo):
+    a = arrancar(replace(SOLO, cama=True, cama_x=0.7, minutos_dormir=1, paseo="poco"))
+    hasta(a, mundo, lambda: a.compania.juegos.actividad == Actividad.CAMA, 65)
+    assert a.mascota.estado == Estado.CAMINAR
+    hasta(a, mundo, lambda: en_la_cama(a))
+    pasar(a, mundo, 60)
+    assert en_la_cama(a) and a.compania.juegos.actividad is None
+
+
+@pytest.mark.parametrize("opcion", ["dormir", "cama"])
+def test_mandarlo_a_dormir_con_cama_lo_lleva_a_ella(arrancar, mundo, opcion):
+    a = arrancar(replace(SOLO, cama=True, cama_x=0.6))
+    getattr(abrir_menu(a), opcion).trigger()
+    assert a.mascota.estado == Estado.CAMINAR
+    hasta(a, mundo, lambda: en_la_cama(a))
+    abrir_menu(a).dormir.trigger()
+    pasar(a, mundo, 1)
+    assert a.mascota.estado != Estado.DORMIR
+
+
+def test_si_se_duerme_en_una_ventana_baja_a_la_cama(arrancar, mundo):
+    a = arrancar(replace(SOLO, cama=True, cama_x=0.5))
+    mundo.ventanas = [Ventana(7, Rect(200, 500, 800, 300))]
+    a.mascota.agarrar()
+    a.mascota.mover(600, 480)
+    pasar(a, mundo, 0.3)
+    a.mascota.soltar()
+    pasar(a, mundo, 1)
+    assert a.mascota.y == 500
+    a.mascota.dormir()
+    hasta(a, mundo, lambda: en_la_cama(a))
+    assert a.mascota.y == a._area.y() + a._area.height()
+
+
+def test_si_no_llega_a_la_cama_se_duerme_donde_este(arrancar, mundo, monkeypatch):
+    monkeypatch.setattr("darchenco.juegos.LIMITE_PASO", 0.5)
+    a = arrancar(replace(SOLO, cama=True, cama_x=1.0, velocidad=20))
+    a.mascota.dormir()
+    pasar(a, mundo, 1)
+    assert a.mascota.estado == Estado.DORMIR and not en_la_cama(a)
+    x = a.mascota.x
+    pasar(a, mundo, 30)
+    assert a.mascota.estado == Estado.DORMIR and a.mascota.x == x
+
+
+def test_ensenar_durmiendo_no_lo_manda_a_la_cama(arrancar, mundo):
+    a = arrancar(replace(SOLO, cama=True))
+    a.icono.animaciones.actions()[list(Estado).index(Estado.DORMIR)].trigger()
+    pasar(a, mundo, 1)
+    assert a.mascota.estado == Estado.DORMIR and a.compania.juegos.actividad is None
+
+
+# Humor, horario y peticiones
+
+
+@pytest.mark.parametrize("que, estado", [
+    (Actividad.COMER, Estado.COMER), (Actividad.BEBER, Estado.BEBER), (Actividad.PELOTA, None)])
+def test_un_clic_atiende_lo_que_pide(darchenco, mundo, que, estado):
+    pedir(darchenco, que)
+    assert darchenco.globo.isVisible() and darchenco.globo.texto == compania.FRASES[que]
+    clic(darchenco)
+    pasar(darchenco, mundo, 0.1)
+    assert darchenco.compania.juegos.actividad == que
+    assert estado in (None, darchenco.mascota.estado)
+    assert darchenco.compania.vida.peticion is None and not darchenco.globo.isVisible()
+
+
+def test_darselo_desde_el_menu_tambien_atiende_la_peticion(darchenco):
+    pedir(darchenco, Actividad.COMER)
+    abrir_menu(darchenco).beber.trigger()
+    assert darchenco.compania.vida.peticion == Actividad.COMER
+    darchenco.icono.comer.trigger()
+    assert darchenco.compania.vida.peticion is None
+
+
+def test_no_pide_lo_que_ya_esta_haciendo(darchenco):
+    darchenco.globo.hide()
+    darchenco.compania.empezar(Actividad.PELOTA)
+    pedir(darchenco, Actividad.PELOTA)
+    assert darchenco.compania.vida.peticion is None and not darchenco.globo.isVisible()
+
+
+@pytest.mark.parametrize("cambio", [{"globo": False}, {"pide_cosas": False}])
+def test_sin_globo_o_sin_pedir_cosas_no_hay_peticion(arrancar, mundo, cambio):
+    a = arrancar(replace(Ajustes(), **cambio))
+    a.globo.hide()
+    pedir(a, Actividad.COMER)
+    assert a.compania.vida.peticion is None and not a.globo.isVisible()
+    clic(a)
+    assert a.compania.juegos.actividad is None
+
+
+def test_apagar_las_peticiones_olvida_la_pendiente(darchenco):
+    pedir(darchenco, Actividad.COMER)
+    darchenco.aplicar(replace(darchenco.ajustes, pide_cosas=False))
+    darchenco.cada_segundo()
+    assert darchenco.compania.vida.peticion is None
+
+
+def test_no_molestar_no_deja_pedir_nada(darchenco, mundo):
+    darchenco.poner_no_molestar(True)
+    segundos(darchenco, mundo, 3 * 3600)
+    assert darchenco.compania.vida.peticion is None and not darchenco.globo.isVisible()
+
+
+def test_escondido_el_tiempo_corre_una_sola_vez(darchenco, mundo, monkeypatch):
+    pasados = []
+    monkeypatch.setattr(darchenco.compania.vida, "avanzar",
+                        lambda dt, despierto, visible: pasados.append((dt, despierto, visible)))
+    pasar(darchenco, mundo, 1)
+    assert pasados == []  # los pasos no cuentan
+    darchenco.ocultar()
+    segundos(darchenco, mundo, 2)
+    assert pasados == [(pytest.approx(2), True, False), (pytest.approx(1), True, False)]
+
+
+def test_los_puntos_de_humor(arrancar, mundo):
+    a = arrancar(SOLO)
+    vida = a.compania.vida
+    vida.humor = 10
+    clic(a)
+    assert vida.humor == 15
+    a.ventana.caricia.emit()
+    assert vida.humor == 30
+    a.compania.empezar(Actividad.COMER)
+    pasar(a, mundo, 1)
+    assert vida.humor == 30  # al acabar bien, y no antes
+    hasta(a, mundo, lambda: a.compania.juegos.actividad is None)
+    assert vida.humor == 50
+    a.compania.empezar(Actividad.PATA)
+    hasta(a, mundo, lambda: a.compania.juegos.actividad is None)
+    assert vida.humor == 50  # un truco no es un juego
+    a.compania.empezar(Actividad.COMER)
+    pasar(a, mundo, 1)
+    a.mascota.agarrar()
+    pasar(a, mundo, 1)
+    assert vida.humor == 50
+
+
+@pytest.mark.parametrize("hora, activo, espera", [
+    (12, True, (1.2, 1.0)), (23, True, (0.6, 2.0)), (23, False, (1.0, 1.0))])
+def test_de_noche_mas_tranquilo(arrancar, mundo, hora, activo, espera):
+    mundo.hora = hora
+    a = arrancar(replace(SOLO, dia_noche=activo))
+    assert (a.mascota.energia, a.mascota.sopor) == espera
+
+
+def test_triste_se_acerca_al_puntero_sin_taparlo_y_mira(arrancar, mundo):
+    a = arrancar(SOLO)
+    a.compania.vida.humor = 10
+    mundo.puntero = (a.mascota.x - 400, 300.0)
+    a.cada_segundo()
+    assert a.mascota.estado == Estado.CAMINAR and a.compania.juegos.actividad is None
+    hasta(a, mundo, lambda: a.mascota.estado != Estado.CAMINAR)
+    pasar(a, mundo, 0.1)
+    assert a.mascota.estado == Estado.MIRAR and a.mascota.direccion == -1
+    lado = a.mascota.lado
+    assert lado / 2 < a.mascota.x - mundo.puntero[0] <= lado + 1
+    pasar(a, mundo, 10)
+    segundos(a, mundo, 60)
+    assert a.mascota.estado != Estado.CAMINAR  # como mucho cada media hora
+
+
+def test_si_no_esta_libre_no_gasta_la_vez_de_los_mimos(arrancar, mundo):
+    a = arrancar(SOLO)
+    a.compania.vida.humor = 10
+    a.compania.empezar(Actividad.COMER)
+    a.cada_segundo()
+    a.compania.juegos.parar()
+    a.mascota.dormir()
+    a.cada_segundo()
+    assert a.mascota.estado == Estado.DORMIR
+    a.ocultar()
+    a.cada_segundo()
+    a.mascota.clic()
+    a.mostrar()
+    pasar(a, mundo, 2)
+    a.cada_segundo()
+    assert a.mascota.estado == Estado.CAMINAR
+
+
+def test_un_clic_por_el_camino_corta_los_mimos(arrancar, mundo):
+    a = arrancar(SOLO)
+    a.compania.vida.humor = 10
+    a.cada_segundo()
+    pasar(a, mundo, 0.3)
+    clic(a)
+    pasar(a, mundo, 1.6)
+    assert a.mascota.estado not in (Estado.CAMINAR, Estado.MIRAR)
+
+
+# Sus ajustes
+
+
+@pytest.mark.parametrize("campo, casilla, texto", [
+    ("juegos", "juegos", "Juega por su cuenta"),
+    ("pide_cosas", "pide_cosas", "Pide cosas de vez en cuando"),
+    ("dia_noche", "dia_noche", "Más tranquilo de noche"),
+    ("cama", "cama", "Tiene cama"),
+])
+def test_cada_casilla_nueva_se_ve_y_se_guarda(darchenco, ajustes_abiertos, campo, casilla, texto):
+    control = getattr(ajustes_abiertos, casilla)
+    assert control.isVisibleTo(ajustes_abiertos) and control.text() == texto
+    assert control.isChecked() is getattr(Ajustes(), campo)
+    control.click()
+    assert getattr(cargar(), campo) is not getattr(Ajustes(), campo)
+    assert control.isChecked() is getattr(cargar(), campo)
+
+
+def test_la_cama_se_pone_se_mueve_y_se_quita_desde_los_ajustes(darchenco, ajustes_abiertos):
+    p = ajustes_abiertos
+    assert not p.sitio_cama.isEnabled() and p.sitio_cama.value() == 90
+    p.cama.click()
+    assert objetos(darchenco) == ["cama"] and p.sitio_cama.isEnabled()
+    p.sitio_cama.setValue(25)
+    assert cargar().cama_x == 0.25
+    [ventana] = darchenco.compania.ventanas
+    centro = ventana.x() + ventana.width() / 2
+    assert centro == pytest.approx(darchenco._area.width() * 0.25, abs=1)
+    p.cama.click()
+    assert objetos(darchenco) == []
+
+
+def test_abrir_los_ajustes_no_cambia_el_sitio_de_la_cama(arrancar):
+    a = arrancar(Ajustes(cama=True, cama_x=0.333))
+    a.abrir_ajustes()
+    a.panel.velocidad.setValue(100)
+    assert cargar().cama_x == 0.333

@@ -5,6 +5,7 @@ from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from darchenco.estados import Estado
+from darchenco.juegos import Actividad
 from darchenco.mascota import LADO_DIBUJO
 from darchenco.ventana import DIBUJOS
 
@@ -78,6 +79,7 @@ class Icono(QSystemTrayIcon):
     no_molestar_pedido = Signal(bool)
     cambio_sueno_pedido = Signal()  # dormir o despertar
     animacion_pedida = Signal(Estado)
+    actividad_pedida = Signal(Actividad)
     ajustes_pedidos = Signal()
     salida_pedida = Signal()
 
@@ -92,6 +94,18 @@ class Icono(QSystemTrayIcon):
         self.no_molestar.setCheckable(True)
         self.no_molestar.triggered.connect(self.no_molestar_pedido)
         self.menu.addSeparator()
+        self.jugar = self.menu.addMenu("Jugar")
+        self._ofrecer(self.jugar, "Lanzar la pelota", Actividad.PELOTA)
+        self._ofrecer(self.jugar, "Perseguir el cursor", Actividad.CURSOR)
+        self.hueso = self._ofrecer(self.jugar, "Esconder un hueso", Actividad.HUESO)
+        self.trucos = self.menu.addMenu("Trucos")
+        self._ofrecer(self.trucos, "Dar la pata", Actividad.PATA)
+        self._ofrecer(self.trucos, "Rodar", Actividad.RODAR)
+        self._ofrecer(self.trucos, "Hacerse el muerto", Actividad.MUERTO)
+        self.comer = self._ofrecer(self.menu, "Dar de comer", Actividad.COMER)
+        self.beber = self._ofrecer(self.menu, "Dar agua", Actividad.BEBER)
+        self.menu.addSeparator()
+        self.cama = self._ofrecer(self.menu, "A la cama", Actividad.CAMA)
         self.dormir = self._accion("Dormir", self.cambio_sueno_pedido)
         self.animaciones = self.menu.addMenu("Ver animaciones")
         for estado in Estado:
@@ -111,6 +125,9 @@ class Icono(QSystemTrayIcon):
         accion.triggered.connect(pedido)
         return accion
 
+    def _ofrecer(self, menu: QMenu, texto: str, actividad: Actividad) -> QAction:
+        return menu.addAction(texto, lambda: self.actividad_pedida.emit(actividad))
+
     def poner_cara(self, raza: str, color: str) -> None:
         self.setIcon(icono_de(raza, color))
 
@@ -118,7 +135,7 @@ class Icono(QSystemTrayIcon):
         return self.isSystemTrayAvailable()
 
     def refrescar(self, se_ve: bool, volvera: bool, pantalla_completa: bool, ocultable: bool,
-                  no_molestar: bool, duerme: bool) -> None:
+                  no_molestar: bool, duerme: bool, cama: bool, hueso_enterrado: bool) -> None:
         """Ajusta los textos a lo que pasa ahora. Lo que no serviría queda apagado.
 
         `volvera` es si solo lo esconde la pantalla completa, y no quien lo usa.
@@ -137,8 +154,12 @@ class Icono(QSystemTrayIcon):
         self.no_molestar.setChecked(no_molestar)
         self.no_molestar.setEnabled(ocultable)
         self.dormir.setText("Despertar" if duerme else "Dormir")
-        self.dormir.setEnabled(se_ve)
-        self.animaciones.setEnabled(se_ve)
+        self.cama.setVisible(cama)
+        # El mismo juego hace las dos cosas, según haya hueso o no.
+        self.hueso.setText("Buscar el hueso" if hueso_enterrado else "Esconder un hueso")
+        for opcion in (self.jugar, self.trucos, self.comer, self.beber, self.cama, self.dormir,
+                       self.animaciones):
+            opcion.setEnabled(se_ve)
 
     def _al_pulsar(self, motivo) -> None:
         if motivo == QSystemTrayIcon.DoubleClick:

@@ -1,4 +1,4 @@
-"""Une las piezas y las pone en marcha: el perrito, su globo, el icono y los ajustes."""
+"""Une las piezas y las pone en marcha: el perrito, sus cosas, su globo, el icono y los ajustes."""
 
 import logging
 import os
@@ -10,7 +10,7 @@ import traceback
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from getpass import getuser
 from logging.handlers import RotatingFileHandler
 
@@ -21,9 +21,11 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from darchenco.ajustes import Ajustes, apartar, cargar, carpeta_datos, guardar, perro_actual
+from darchenco.compania import Compania
 from darchenco.estados import Estado
 from darchenco.globo import Globo
 from darchenco.icono import Icono
+from darchenco.juegos import Actividad
 from darchenco.mascota import Mascota
 from darchenco.panel import Panel
 from darchenco.superficies import Rect, Ventana, calcular_superficies
@@ -52,7 +54,8 @@ def nombre_servidor() -> str:
 
 class Aplicacion(QObject):
     def __init__(self, argv: list[str], reloj: Callable[[], float] = time.perf_counter,
-                 hoy: Callable[[], date] = date.today):
+                 hoy: Callable[[], date] = date.today,
+                 hora: Callable[[], int] = lambda: datetime.now().hour):
         qt = QApplication.instance() or QApplication(argv)
         super().__init__()
         self.qt = qt
@@ -61,6 +64,7 @@ class Aplicacion(QObject):
         self.archivo_registro: logging.Handler | None = None
         self._reloj = reloj
         self._hoy = hoy
+        self._hora = hora
         self._apuntados: set[tuple] = set()
         self._gancho_anterior = None
         self._senal_anterior = None
@@ -123,12 +127,15 @@ class Aplicacion(QObject):
         self.ventana.menu_pedido.connect(self._abrir_menu)
         self.ventana.installEventFilter(self)
         self.globo = Globo()
+        self.compania = Compania(self.mascota, self.ventana, self._reloj, self._hora,
+                                 self.decir, self.apuntar)
         self.icono = Icono()
         self.icono.visible_pedido.connect(self._poner_visible)
         self.icono.doble_clic.connect(self._alternar_visible)
         self.icono.no_molestar_pedido.connect(self.poner_no_molestar)
         self.icono.cambio_sueno_pedido.connect(self._alternar_sueno)
         self.icono.animacion_pedida.connect(self._ensenar)
+        self.icono.actividad_pedida.connect(self._empezar)
         self.icono.ajustes_pedidos.connect(self.abrir_ajustes)
         self.icono.salida_pedida.connect(self.salir)
         self.icono.menu.aboutToShow.connect(self._refrescar_menu)
@@ -178,6 +185,8 @@ class Aplicacion(QObject):
             if self._por_guardar:
                 self._guardar()
             self.icono.setVisible(False)
+            with self._sin_parar():
+                self.compania.esconder()
             for ventana in (self.ventana, self.globo, self.panel):
                 if ventana:
                     ventana.hide()
@@ -291,12 +300,16 @@ class Aplicacion(QObject):
             area = _a_rect(self._area)
             self.mascota.avanzar(
                 dt, calcular_superficies(self._ventanas, area, self.mascota.lado), area)
+        with self._sin_parar():
+            self.compania.avanzar(dt, _a_rect(self._area))
         self._dibujar()
 
     def _dibujar(self) -> None:
         with self._sin_parar():
             self.ventana.actualizar()
             self._acompanar_globo()
+        with self._sin_parar():
+            self.compania.actualizar()
         self._ajustar_ritmo()
 
     def cada_segundo(self) -> None:
@@ -318,13 +331,15 @@ class Aplicacion(QObject):
         if self._por_guardar:
             self._guardar()
         self._revisar_visible()
+        with self._sin_parar():
+            self.compania.cada_segundo(self.ventana.isVisible())
 
     def _zona(self) -> QRect:
         """La pantalla principal sin la barra de tareas."""
         return self.qt.primaryScreen().availableGeometry()
 
     def _propias(self) -> set[int]:
-        return {int(self.ventana.winId()), int(self.globo.winId())}
+        return {int(v.winId()) for v in (self.ventana, self.globo, *self.compania.ventanas)}
 
     def _mirar_ventanas(self, ahora: float) -> None:
         if not self.ajustes.subir_ventanas:
@@ -335,7 +350,7 @@ class Aplicacion(QObject):
 
     def _ajustar_ritmo(self) -> None:
         estado = self.mascota.estado
-        if estado in EN_MOVIMIENTO or self._reloj() < self._atento_hasta:
+        if estado in EN_MOVIMIENTO or self.compania.jugando or self._reloj() < self._atento_hasta:
             ritmo = RITMO_MOVIMIENTO
         elif estado == Estado.DORMIR and not self.mascota.mostrando:
             ritmo = RITMO_DORMIDO
@@ -395,11 +410,15 @@ class Aplicacion(QObject):
             self._ultima_mirada = -SEGUNDOS_ENTRE_VENTANAS
             self.paso()  # se coloca antes de verse
             self.ventana.show()
+            with self._sin_parar():
+                self.compania.actualizar()
             self.temporizador.start()
         else:
             self.temporizador.stop()
             self._tras_raton.stop()
             self.globo.hide()
+            with self._sin_parar():
+                self.compania.esconder()
             self.ventana.hide()
 
     # Globo
@@ -427,7 +446,9 @@ class Aplicacion(QObject):
             pantalla_completa=self._pantalla_completa,
             ocultable=self._se_puede_ocultar(),
             no_molestar=self._no_molestar,
-            duerme=self.mascota.estado == Estado.DORMIR)
+            duerme=self.mascota.estado == Estado.DORMIR,
+            cama=self.ajustes.cama,
+            hueso_enterrado=self.compania.hueso_enterrado)
 
     def _abrir_menu(self, punto: QPoint) -> None:
         self.icono.menu.popup(punto)
@@ -438,11 +459,20 @@ class Aplicacion(QObject):
             self.icono.menu.close()
 
     def _alternar_sueno(self) -> None:
+        if not self.ventana.isVisible():
+            return  # se ha escondido con el menú abierto
         if self.mascota.estado == Estado.DORMIR:
             self.mascota.clic()  # dormido, un clic solo lo despierta
+        elif self.ajustes.cama:
+            self.compania.empezar(Actividad.CAMA)
         else:
             self.mascota.dormir()
-        self._dibujar()
+        self.paso()
+
+    def _empezar(self, actividad: Actividad) -> None:
+        if self.ventana.isVisible():
+            self.compania.empezar(actividad)
+            self.paso()
 
     def _ensenar(self, estado: Estado) -> None:
         self.mascota.mostrar(estado)
@@ -482,7 +512,7 @@ class Aplicacion(QObject):
             self._pantalla_completa = False
         self._revisar_visible()
         if self.ventana.isVisible():
-            self._dibujar()
+            self.paso()
         if self.panel:
             self.panel.refrescar(ajustes, self._perro)
 

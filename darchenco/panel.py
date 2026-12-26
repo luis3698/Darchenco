@@ -249,17 +249,10 @@ class Panel(QWidget):
         filas = self._formulario(columna)
         self.tamano = self._opciones(filas, "Tamaño", "tamano",
                                      {1: "Pequeño", 2: "Mediano", 3: "Grande"})
-        self.velocidad = QSlider(Qt.Horizontal, minimum=20, maximum=200, singleStep=10,
-                                 pageStep=30)
-        self.velocidad.setMaximumWidth(240)
-        self.velocidad.setAccessibleName("Velocidad, de lento a rápido")
+        self.velocidad = self._deslizador(
+            filas, "Velocidad", "Lento", "Rápido", minimum=20, maximum=200, singleStep=10,
+            pageStep=30)
         self.velocidad.valueChanged.connect(lambda valor: self._cambiar(velocidad=valor))
-        linea = QHBoxLayout(spacing=10)
-        linea.addWidget(QLabel("Lento"))
-        linea.addWidget(self.velocidad, 1)
-        linea.addWidget(QLabel("Rápido"))
-        linea.addStretch()
-        filas.addRow("Velocidad", linea)
         self.paseo = self._opciones(filas, "Cuánto pasea", "paseo",
                                     {"poco": "Poco", "normal": "Normal", "mucho": "Mucho"})
         # Sin seguimiento: al escribir 120 no debe valer antes 1 y dormirse.
@@ -267,15 +260,32 @@ class Panel(QWidget):
         self.minutos.setFixedWidth(150)
         self.minutos.valueChanged.connect(self._cambiar_minutos)
         filas.addRow("Se duerme si no le haces caso en", self.minutos)
-        for control in (self.velocidad, self.minutos):
-            control.setFocusPolicy(Qt.StrongFocus)
-            control.installEventFilter(self)
         self.subir_ventanas = self._casilla("Subirse a las ventanas", "subir_ventanas")
         self.globo = self._casilla("Mostrar lo que dice en un globo", "globo")
         self.esconder = self._casilla("Esconderse cuando algo ocupe toda la pantalla",
                                       "esconder_pantalla_completa")
         for casilla in (self.subir_ventanas, self.globo, self.esconder):
             columna.addWidget(casilla, 0, Qt.AlignLeft)
+        self.juegos = self._casilla("Juega por su cuenta", "juegos")
+        self._poner_con_nota(columna, self.juegos,
+                             "A veces persigue el cursor o esconde un hueso en vez de pasear.")
+        self.pide_cosas = self._casilla("Pide cosas de vez en cuando", "pide_cosas")
+        self._poner_con_nota(columna, self.pide_cosas,
+                             "Lo pide en su globo, así que sin globo no pide nada. "
+                             "Haz clic en el perrito para dárselo.")
+        self.dia_noche = self._casilla("Más tranquilo de noche", "dia_noche")
+        self._poner_con_nota(columna, self.dia_noche,
+                             "De diez de la noche a siete de la mañana pasea menos y se "
+                             "duerme antes.")
+        self.cama = self._casilla("Tiene cama", "cama")
+        self._poner_con_nota(columna, self.cama, "Se va a ella cuando le entra sueño.")
+        self.sitio_cama = self._deslizador(
+            self._formulario(columna), "Sitio de la cama", "Izquierda", "Derecha", minimum=0,
+            maximum=100, singleStep=1, pageStep=10)
+        self.sitio_cama.valueChanged.connect(lambda valor: self._cambiar(cama_x=valor / 100))
+        for control in (self.velocidad, self.minutos, self.sitio_cama):
+            control.setFocusPolicy(Qt.StrongFocus)
+            control.installEventFilter(self)
 
     def _montar_sistema(self, columna: QVBoxLayout) -> None:
         columna.addWidget(self._titulo("Sistema"))
@@ -334,6 +344,19 @@ class Panel(QWidget):
         casilla = QCheckBox(texto)
         casilla.toggled.connect(lambda puesta: self._cambiar(**{campo: puesta}))
         return casilla
+
+    def _deslizador(self, filas: QFormLayout, nombre: str, menos: str, mas: str,
+                    **valores) -> QSlider:
+        deslizador = QSlider(Qt.Horizontal, **valores)
+        deslizador.setMaximumWidth(240)
+        deslizador.setAccessibleName(f"{nombre}, de {menos.lower()} a {mas.lower()}")
+        linea = QHBoxLayout(spacing=10)
+        linea.addWidget(QLabel(menos))
+        linea.addWidget(deslizador, 1)
+        linea.addWidget(QLabel(mas))
+        linea.addStretch()
+        filas.addRow(nombre, linea)
+        return deslizador
 
     def _opciones(self, filas: QFormLayout, nombre: str, campo: str,
                   textos: dict) -> dict[object, QRadioButton]:
@@ -403,6 +426,12 @@ class Panel(QWidget):
             self.subir_ventanas.setChecked(ajustes.subir_ventanas)
             self.globo.setChecked(ajustes.globo)
             self.esconder.setChecked(ajustes.esconder_pantalla_completa)
+            self.juegos.setChecked(ajustes.juegos)
+            self.pide_cosas.setChecked(ajustes.pide_cosas)
+            self.dia_noche.setChecked(ajustes.dia_noche)
+            self.cama.setChecked(ajustes.cama)
+            self.sitio_cama.setEnabled(ajustes.cama)
+            self.sitio_cama.setValue(round(ajustes.cama_x * 100))
         finally:
             self._refrescando = False
 
