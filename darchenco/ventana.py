@@ -68,35 +68,136 @@ def _leer_tiras(raza: str, color: str, animaciones: dict) -> dict[Estado, QImage
     return tiras
 
 
-def _leer_alcance(raza: str) -> float:
-    """Lo largo que es el paso de esa raza, comparado con el del shiba."""
+def leer_medida(raza: str, nombre: str, vale: Callable[[object], bool], normal):
+    """Esa medida de los dibujos de la raza o, si no está o no vale, la normal."""
     ruta = DIBUJOS / raza / "medidas.json"
     try:
-        alcance = json.loads(ruta.read_text("utf-8"))["alcance"]
-        if type(alcance) in (int, float) and ALCANCE_MINIMO <= alcance <= ALCANCE_MAXIMO:
-            return alcance
+        medida = json.loads(ruta.read_text("utf-8"))[nombre]
+        if vale(medida):
+            return medida
     except FileNotFoundError:
-        return 1.0
+        return normal
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    _registro.warning("%s no vale; se usa el paso normal", ruta)
-    return 1.0
+    _registro.warning("%s: %s no vale; se usa lo normal", ruta, nombre)
+    return normal
 
 
-def _redondear(valor: float) -> int:
+def entre(valor, minimo: float, maximo: float) -> bool:
+    return type(valor) in (int, float) and minimo <= valor <= maximo
+
+
+def _leer_alcance(raza: str) -> float:
+    """Lo largo que es el paso de esa raza, comparado con el del shiba."""
+    return leer_medida(raza, "alcance", lambda a: entre(a, ALCANCE_MINIMO, ALCANCE_MAXIMO), 1.0)
+
+
+def redondear(valor: float) -> int:
     """Los medios siempre hacia arriba; round() los reparte y el andar sale a tirones."""
     return floor(valor + 0.5)
 
 
-class VentanaPerrito(QWidget):
-    menu_pedido = Signal(QPoint)  # dónde abrirlo, en la pantalla
+def esquina(mascota: Mascota) -> QPoint:
+    """La de arriba a la izquierda de su dibujo en la pantalla."""
+    return QPoint(redondear(mascota.x - mascota.lado / 2), redondear(mascota.y) - mascota.lado)
 
-    def __init__(self, mascota: Mascota, reloj: Callable[[], float] = time.perf_counter):
+
+class VentanaSuelta(QWidget):
+    """Un dibujo suelto por la pantalla, encima de todo y sin quitar el foco.
+
+    Se puede llevar con el botón izquierdo. Quien hereda dice qué se mueve:
+    _sujeto() da su posición y _al_empezar(), _al_llevar() y _al_dejar() lo mueven.
+    """
+
+    def __init__(self):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
                          | Qt.WindowDoesNotAcceptFocus | Qt.NoDropShadowWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setMouseTracking(True)
+        self._dibujo = QPixmap()  # lo que se ve ahora
+        self._pulsado: QPointF | None = None  # dónde se pulsó el botón izquierdo
+        self._agarre = QPointF()  # del puntero a lo que se lleva, al pulsar
+        self._arrastrando = False
+        self._sin_captura = False  # Windows ya no avisará si se suelta fuera
+
+    def _ensenar(self, dibujo: QPixmap, sitio: QRect) -> None:
+        """Solo repinta o mueve lo que haya cambiado."""
+        if dibujo is not self._dibujo:
+            self._dibujo = dibujo
+            self.update()
+        if sitio != self.geometry():
+            self.setGeometry(sitio)
+
+    def paintEvent(self, evento) -> None:
+        QPainter(self).drawPixmap(0, 0, self._dibujo)
+
+    # Ratón. Las posiciones son las de la pantalla, porque la ventana se mueve.
+
+    def mousePressEvent(self, evento) -> None:
+        if evento.button() == Qt.LeftButton:
+            self._sin_captura = False
+            self._pulsado = evento.globalPosition()
+            self._agarre = self._sujeto() - self._pulsado
+
+    def mouseMoveEvent(self, evento) -> None:
+        if evento.buttons() & Qt.LeftButton:
+            self._arrastrar(evento.globalPosition())
+        else:
+            self._olvidar_boton()  # si se soltó fuera, aquí se nota
+
+    def mouseReleaseEvent(self, evento) -> None:
+        if evento.button() == Qt.LeftButton:
+            self._olvidar_boton()
+
+    def hideEvent(self, evento) -> None:
+        self._olvidar_boton()
+        super().hideEvent(evento)
+
+    def nativeEvent(self, tipo, mensaje):
+        # Otra ventana se ha quedado el ratón y no llegará el aviso de soltar.
+        # También ocurre al soltar el botón con normalidad, justo antes del aviso.
+        if self._pulsado is not None and (
+                wintypes.MSG.from_address(int(mensaje)).message == _WM_CAPTURECHANGED):
+            self._sin_captura = True
+            self._al_perder_captura()
+        return False, 0
+
+    def _al_perder_captura(self) -> None:
+        if self._arrastrando:
+            self._olvidar_boton()
+
+    def _arrastrar(self, puntero: QPointF) -> None:
+        if self._pulsado is None:
+            return
+        if not self._arrastrando:
+            movido = puntero - self._pulsado
+            if QPointF.dotProduct(movido, movido) <= ARRASTRE_MINIMO ** 2:
+                return
+            if self._sin_captura:
+                self._pulsado = None  # hasta que se vuelva a pulsar
+                return
+            self._arrastrando = True
+            self._al_empezar()
+        sitio = puntero + self._agarre
+        self._al_llevar(sitio.x(), sitio.y())
+        self.actualizar()
+
+    def _olvidar_boton(self) -> None:
+        """El botón ya no está pulsado: si se arrastraba algo, lo suelta."""
+        self._pulsado = None
+        if self._arrastrando:
+            self._arrastrando = False
+            self._al_dejar()
+
+
+class VentanaPerrito(VentanaSuelta):
+    menu_pedido = Signal(QPoint)  # dónde abrirlo, en la pantalla
+    clic = Signal()  # después de decírselo a la mascota
+    caricia = Signal()
+
+    def __init__(self, mascota: Mascota, reloj: Callable[[], float] = time.perf_counter):
+        super().__init__()
         self._mascota = mascota
         self._reloj = reloj
 
@@ -105,7 +206,6 @@ class VentanaPerrito(QWidget):
         self._ampliados: dict[tuple[Estado, int, int], QPixmap] = {}
         self._alcance = 1.0
         self._lado = mascota.lado
-        self._dibujo = QPixmap()  # lo que se ve ahora
         self._estado: Estado | None = None
         self._desde = 0.0  # cuándo empezó el estado
         self._recorrido = 0.0  # lo andado desde entonces
@@ -113,10 +213,6 @@ class VentanaPerrito(QWidget):
         self.perro: tuple[str, str] | None = None  # raza y color que se ven
         self.fotograma = 0
 
-        self._pulsado: QPointF | None = None  # dónde se pulsó el botón izquierdo
-        self._agarre = QPointF()  # del puntero a las patas, al pulsar
-        self._arrastrando = False
-        self._sin_captura = False  # Windows ya no avisará si se suelta fuera
         self._roces: list[tuple[float, float]] = []  # el puntero pasando por encima
 
         if not self.poner_perro(mascota.ajustes.raza, mascota.ajustes.color):
@@ -144,14 +240,8 @@ class VentanaPerrito(QWidget):
             self._lado = mascota.lado
             self._ampliados.clear()
         self.fotograma = self._elegir_fotograma()
-        dibujo = self._ampliar(mascota.estado, self.fotograma, mascota.direccion)
-        if dibujo is not self._dibujo:
-            self._dibujo = dibujo
-            self.update()
-        sitio = QRect(_redondear(mascota.x - self._lado / 2),
-                      _redondear(mascota.y) - self._lado, self._lado, self._lado)
-        if sitio != self.geometry():
-            self.setGeometry(sitio)
+        self._ensenar(self._ampliar(mascota.estado, self.fotograma, mascota.direccion),
+                      QRect(esquina(mascota), QSize(self._lado, self._lado)))
 
     def _elegir_fotograma(self) -> int:
         mascota, ahora = self._mascota, self._reloj()
@@ -187,72 +277,37 @@ class VentanaPerrito(QWidget):
                 self._lado, self._lado, Qt.KeepAspectRatio, Qt.FastTransformation))
         return self._ampliados[clave]
 
-    def paintEvent(self, evento) -> None:
-        QPainter(self).drawPixmap(0, 0, self._dibujo)
-
-    # Ratón. Las posiciones son las de la pantalla, porque la ventana se mueve.
+    # Ratón
 
     def mousePressEvent(self, evento) -> None:
         self._roces.clear()
-        if evento.button() == Qt.LeftButton:
-            self._sin_captura = False
-            self._pulsado = evento.globalPosition()
-            self._agarre = QPointF(self._mascota.x, self._mascota.y) - self._pulsado
+        super().mousePressEvent(evento)
 
     def mouseMoveEvent(self, evento) -> None:
-        puntero = evento.globalPosition()
-        if evento.buttons() & Qt.LeftButton:
-            self._arrastrar(puntero)
-            return
-        self._olvidar_boton()  # si se soltó fuera, aquí se nota
+        super().mouseMoveEvent(evento)
         if evento.buttons() == Qt.NoButton:
-            self._rozar(puntero.x())
+            self._rozar(evento.globalPosition().x())
 
     def mouseReleaseEvent(self, evento) -> None:
-        if evento.button() == Qt.LeftButton:
-            es_clic = self._pulsado is not None and not self._arrastrando
-            self._olvidar_boton()
-            if es_clic:
-                self._mascota.clic()
-        elif evento.button() == Qt.RightButton and not self._arrastrando:
+        es_clic = self._pulsado is not None and not self._arrastrando
+        if evento.button() == Qt.RightButton and not self._arrastrando:
             self.menu_pedido.emit(evento.globalPosition().toPoint())
+        super().mouseReleaseEvent(evento)
+        if evento.button() == Qt.LeftButton and es_clic:
+            self._mascota.clic()
+            self.clic.emit()
 
-    def hideEvent(self, evento) -> None:
-        self._olvidar_boton()
-        super().hideEvent(evento)
+    def _sujeto(self) -> QPointF:
+        return QPointF(self._mascota.x, self._mascota.y)
 
-    def nativeEvent(self, tipo, mensaje):
-        # Otra ventana se ha quedado el ratón y no llegará el aviso de soltar.
-        # También ocurre al soltar un clic normal, que no se debe perder.
-        if self._pulsado is not None and (
-                wintypes.MSG.from_address(int(mensaje)).message == _WM_CAPTURECHANGED):
-            self._sin_captura = True
-            if self._arrastrando:
-                self._olvidar_boton()
-        return False, 0
+    def _al_empezar(self) -> None:
+        self._mascota.agarrar()
 
-    def _arrastrar(self, puntero: QPointF) -> None:
-        if self._pulsado is None:
-            return
-        if not self._arrastrando:
-            movido = puntero - self._pulsado
-            if QPointF.dotProduct(movido, movido) <= ARRASTRE_MINIMO ** 2:
-                return
-            if self._sin_captura:
-                self._pulsado = None  # hasta que se vuelva a pulsar
-                return
-            self._arrastrando = True
-            self._mascota.agarrar()
-        patas = puntero + self._agarre
-        self._mascota.mover(patas.x(), patas.y())
-        self.actualizar()
+    def _al_llevar(self, x: float, y: float) -> None:
+        self._mascota.mover(x, y)
 
-    def _olvidar_boton(self) -> None:
-        """El botón ya no está pulsado: si se arrastraba al perrito, lo suelta."""
-        self._pulsado = None
-        if self._arrastrando:
-            self._arrastrando = False
-            self._mascota.soltar()
+    def _al_dejar(self) -> None:
+        self._mascota.soltar()
 
     def _rozar(self, x: float) -> None:
         ahora = self._reloj()
@@ -261,3 +316,4 @@ class VentanaPerrito(QWidget):
         if es_caricia(self._roces):
             self._roces.clear()
             self._mascota.acariciar()
+            self.caricia.emit()

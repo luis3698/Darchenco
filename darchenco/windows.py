@@ -1,4 +1,5 @@
-"""Lo que Darchenco le pregunta a Windows: qué ventanas hay y si algo llena la pantalla.
+"""Lo que Darchenco habla con Windows: qué ventanas hay, si algo llena la pantalla y en
+qué orden van las suyas.
 
 Es la única pieza que habla con Windows. De los títulos solo se mira si están
 vacíos (se pide su longitud, nunca su texto).
@@ -25,6 +26,10 @@ _GWL_STYLE, _GWL_EXSTYLE = -16, -20
 _WS_CAPTION = 0x00C00000  # barra de título
 _WS_EX_TRANSPARENT = 0x20  # los clics la atraviesan
 _WS_EX_NOACTIVATE = 0x08000000  # no se puede poner en primer plano, como la capa de NVIDIA
+_GW_HWNDPREV = 3  # la que está justo encima
+_HWND_TOPMOST = -1
+_SOLO_EL_ORDEN = 0x0001 | 0x0002 | 0x0010  # ni tamaño, ni sitio, ni activarla
+_VENTANAS_MAXIMAS = 5000  # si el orden cambia mientras se recorre, que no sea sin fin
 
 _registro = logging.getLogger(__name__)
 _fallo_apuntado = False
@@ -61,6 +66,9 @@ _declarar(_user32.GetWindowLongW, wintypes.LONG, wintypes.HWND, ctypes.c_int)
 _declarar(_user32.GetForegroundWindow, wintypes.HWND)
 _declarar(_user32.MonitorFromWindow, wintypes.HMONITOR, wintypes.HWND, wintypes.DWORD)
 _declarar(_user32.GetMonitorInfoW, wintypes.BOOL, wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO))
+_declarar(_user32.GetWindow, wintypes.HWND, wintypes.HWND, wintypes.UINT)
+_declarar(_user32.SetWindowPos, wintypes.BOOL, wintypes.HWND, wintypes.HWND, ctypes.c_int,
+          ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT)
 _declarar(_dwmapi.DwmGetWindowAttribute, wintypes.LONG,
           wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
 _declarar(_shcore.GetDpiForMonitor, wintypes.LONG, wintypes.HMONITOR, ctypes.c_int,
@@ -214,3 +222,33 @@ def hay_pantalla_completa(excluir: set[int]) -> bool | None:
     return es_pantalla_completa(
         bordes, monitor[0], clase, bool(_user32.IsZoomed(hwnd)),
         _user32.GetWindowLongW(hwnd, _GWL_STYLE), _es_capa(hwnd))
+
+
+def _encima_de(hwnd: int) -> list[int]:
+    """Las ventanas que tiene encima, empezando por la más cercana."""
+    encima = []
+    while len(encima) < _VENTANAS_MAXIMAS and (hwnd := _user32.GetWindow(hwnd, _GW_HWNDPREV)):
+        encima.append(hwnd)
+    return encima
+
+
+def _poner_tras(hwnd: int, otra: int) -> None:
+    """Justo por debajo de esa otra, sin activarla."""
+    _user32.SetWindowPos(hwnd, otra, 0, 0, 0, 0, _SOLO_EL_ORDEN)
+
+
+def ordenar(detras: list[int], medio: int, delante: list[int]) -> None:
+    """Deja unas ventanas por debajo de la del medio y otras por encima.
+
+    Las dos listas van de detrás a delante. Solo se mueve lo que esté en el lado
+    que no es, y pegado a la del medio: así no compite con otros programas que
+    también vayan siempre encima.
+    """
+    encima = _encima_de(medio)
+    if any(hwnd in encima for hwnd in detras):
+        for hwnd in detras:
+            _poner_tras(hwnd, medio)
+    if any(hwnd not in encima for hwnd in delante):
+        for hwnd in reversed(delante):
+            vecina = next((v for v in _encima_de(medio) if v != hwnd), _HWND_TOPMOST)
+            _poner_tras(hwnd, vecina)

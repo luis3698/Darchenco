@@ -260,3 +260,77 @@ def test_el_selector_de_ventanas_no_tapa_a_las_demas():
 
 def test_hay_pantalla_completa_responde(qapp):
     assert hay_pantalla_completa(set()) in (True, False, None)
+
+
+# Orden de las ventanas propias
+
+
+@pytest.fixture
+def cuatro(qtbot):
+    """Fondo, perrito, delante y una ajena, siempre encima y sin enseñar ninguna."""
+    ventanas = []
+    for _ in range(4):
+        v = QWidget(None, Qt.Tool | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus)
+        v.setAttribute(Qt.WA_ShowWithoutActivating)
+        v.setWindowOpacity(0)
+        qtbot.addWidget(v)
+        v.show()
+        ventanas.append(v)
+    return ventanas
+
+
+def de_delante_a_atras(*ventanas):
+    """Los índices de esas ventanas en el orden en que las tiene Windows."""
+    propias = [int(v.winId()) for v in ventanas]
+    orden = []
+
+    def visitar(hwnd, _):
+        if hwnd in propias:
+            orden.append(propias.index(hwnd))
+        return True
+    windows._user32.EnumWindows(windows._AL_VISITAR(visitar), 0)
+    return orden
+
+
+def subir(ventana):
+    """La pone delante de todas, sin activarla."""
+    windows._user32.SetWindowPos(int(ventana.winId()), -1, 0, 0, 0, 0, 0x13)
+
+
+@pytest.mark.parametrize("revuelto", [(0,), (1,), (2, 1), (0, 1, 2), (2, 1, 0), (1, 0)])
+def test_cada_cosa_vuelve_a_su_sitio_respecto_al_perrito(cuatro, revuelto):
+    fondo, perrito, delante, _ = cuatro
+    for i in revuelto:
+        subir(cuatro[i])
+    activa = windows._user32.GetForegroundWindow()
+    windows.ordenar([int(fondo.winId())], int(perrito.winId()), [int(delante.winId())])
+    assert de_delante_a_atras(fondo, perrito, delante) == [2, 1, 0]
+    assert windows._user32.GetForegroundWindow() == activa
+
+
+def test_varias_detras_y_varias_delante_en_su_orden(cuatro):
+    ids = [int(v.winId()) for v in cuatro]
+    for v in (cuatro[2], cuatro[0], cuatro[3], cuatro[1]):
+        subir(v)
+    windows.ordenar(ids[:2], ids[2], ids[3:])
+    assert de_delante_a_atras(*cuatro) == [3, 2, 1, 0]
+    subir(cuatro[0])
+    windows.ordenar(ids[:1], ids[1], ids[2:])
+    assert de_delante_a_atras(*cuatro) == [3, 2, 1, 0]
+
+
+def test_si_ya_estan_en_orden_no_mueve_nada_ni_pelea_con_otras(cuatro, monkeypatch):
+    fondo, perrito, delante, ajena = cuatro
+    subir(ajena)  # otro programa que también va siempre encima
+    ids = [int(v.winId()) for v in cuatro]
+    windows.ordenar(ids[:1], ids[1], ids[2:3])
+    movidas = []
+    monkeypatch.setattr(windows, "_poner_tras", lambda *a: movidas.append(a))
+    windows.ordenar(ids[:1], ids[1], ids[2:3])
+    assert movidas == []
+    assert de_delante_a_atras(*cuatro)[0] == 3
+
+
+def test_ordenar_una_ventana_que_ya_no_existe_no_falla(cuatro):
+    windows.ordenar([999_999_998], int(cuatro[1].winId()), [999_999_999])
+    windows.ordenar([int(cuatro[0].winId())], 999_999_997, [])

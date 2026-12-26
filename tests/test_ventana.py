@@ -4,7 +4,7 @@ import random
 from ctypes import wintypes
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
@@ -12,8 +12,10 @@ from darchenco.ajustes import Ajustes
 from darchenco.estados import Estado
 from darchenco.globo import ANCHO_MAXIMO, LETRAS_MAXIMAS, Globo
 from darchenco.mascota import Mascota
+from darchenco.objetos import MEDIDAS, Objeto, Pelota
 from darchenco.superficies import Rect, Superficie
 from darchenco.ventana import VentanaPerrito, es_caricia
+from darchenco.ventana_objeto import VentanaObjeto
 
 AREA = Rect(0, 0, 1920, 1040)
 SUELO = Superficie(0, 0, 1920, 1040)
@@ -274,7 +276,7 @@ def otro_perro(tmp_path, monkeypatch):
     """Una copia de los dibujos con un segundo color, reconocible."""
     from shutil import copytree
 
-    from darchenco import ventana as modulo
+    from darchenco import ventana as modulo, ventana_objeto
 
     carpeta = tmp_path / "dibujos"
     copytree(modulo.DIBUJOS, carpeta)
@@ -282,6 +284,7 @@ def otro_perro(tmp_path, monkeypatch):
     (carpeta / "shiba/prueba/quieto.png").write_bytes(
         (carpeta / "shiba/naranja/pensar.png").read_bytes())
     monkeypatch.setattr(modulo, "DIBUJOS", carpeta)
+    monkeypatch.setattr(ventana_objeto, "DIBUJOS", carpeta)
     return carpeta
 
 
@@ -680,3 +683,278 @@ def test_caminar_en_ver_animaciones_mueve_las_patas_sin_andar(ventana, mascota, 
         vistos.add(ventana.fotograma)
     assert vistos == set(range(8))
     assert mascota.x == x
+
+
+# Lo que cuenta el perrito de lo que le hacen
+
+
+def test_avisa_de_los_clics_y_las_caricias(ventana, reloj):
+    avisos = []
+    ventana.clic.connect(lambda: avisos.append("clic"))
+    ventana.caricia.connect(lambda: avisos.append("caricia"))
+    pulsar(ventana, 960, 1000)
+    soltar(ventana, 960, 1000)
+    frotar(ventana, reloj, [940, 970, 945, 975, 948])
+    pulsar(ventana, 960, 1000)
+    arrastrar(ventana, 900, 900)
+    soltar(ventana, 900, 900)
+    assert avisos == ["clic", "caricia"]
+
+
+# Objetos
+
+
+class ObjetoDePrueba(VentanaObjeto):
+    def __init__(self, *args):
+        self.pintadas = self.movidas = 0
+        super().__init__(*args)
+
+    def paintEvent(self, evento):
+        self.pintadas += 1
+        super().paintEvent(evento)
+
+    def moveEvent(self, evento):
+        self.movidas += 1
+        super().moveEvent(evento)
+
+
+@pytest.fixture
+def poner(qtbot, mascota, reloj):
+    """Enseña ese objeto en una ventana que no se ve."""
+    def poner(objeto):
+        v = ObjetoDePrueba(objeto, mascota, reloj)
+        qtbot.addWidget(v)
+        v.setWindowOpacity(0)
+        v.actualizar()
+        v.show()
+        qtbot.waitExposed(v)
+        QApplication.processEvents()
+        return v
+    return poner
+
+
+@pytest.fixture
+def pelota(poner):
+    v = poner(Pelota("pelota", 960, 1040, tamano=3))
+    v.lanzamientos = []
+    v.lanzada.connect(lambda vx, vy: v.lanzamientos.append((vx, vy)))
+    return v
+
+
+@pytest.mark.parametrize("nombre", MEDIDAS)
+def test_ningun_objeto_toma_el_foco_y_solo_la_pelota_recibe_clics(poner, nombre):
+    v = poner((Pelota if nombre == "pelota" else Objeto)(nombre, 500, 1040, tamano=2))
+    for bandera in (Qt.WindowDoesNotAcceptFocus, Qt.WindowStaysOnTopHint,
+                    Qt.FramelessWindowHint, Qt.NoDropShadowWindowHint):
+        assert v.windowFlags() & bandera
+    assert v.windowType() == Qt.Tool
+    assert v.testAttribute(Qt.WA_TranslucentBackground)
+    assert v.testAttribute(Qt.WA_ShowWithoutActivating)
+    atraviesa = bool(v.windowFlags() & Qt.WindowTransparentForInput)
+    assert atraviesa is (nombre != "pelota")
+
+
+@pytest.mark.parametrize("nombre", ["pelota", "hueso", "monton", "cama"])
+@pytest.mark.parametrize("tamano", [1, 2, 3])
+def test_se_apoya_en_el_suelo_y_se_amplia_sin_suavizar(poner, nombre, tamano):
+    v = poner(Objeto(nombre, 700, 1040, tamano=tamano))
+    ancho, alto = MEDIDAS[nombre]
+    assert v.geometry() == QRect(700 - ancho * tamano // 2, 1040 - alto * tamano,
+                                 ancho * tamano, alto * tamano)
+    foto = imagen(v)
+    for x in range(ancho):
+        for y in range(alto):
+            assert len({foto.pixel(x * tamano + i, y * tamano + j)
+                        for i in range(tamano) for j in range(tamano)}) == 1
+
+
+@pytest.mark.parametrize("nombre", ["cuenco_comida", "cuenco_agua"])
+@pytest.mark.parametrize("direccion", [1, -1])
+def test_el_cuenco_queda_bajo_el_hocico(poner, mascota, nombre, direccion):
+    mascota.direccion = direccion
+    v = poner(Objeto(nombre, mascota.x + direccion * 72, 1040, tamano=3))
+    esquina = 960 - 72 + (34 if direccion > 0 else 48 - 34 - 20) * 3
+    assert v.geometry() == QRect(esquina, 1040 - 36, 60, 36)
+
+
+@pytest.mark.parametrize("raza", ["shiba", "salchicha", "pug", "husky"])
+@pytest.mark.parametrize("direccion", [1, -1])
+@pytest.mark.parametrize("tamano", [1, 2, 3])
+def test_lo_que_lleva_va_en_su_boca(poner, mascota, raza, direccion, tamano):
+    import json
+
+    from darchenco.ventana import DIBUJOS
+    boca_x, boca_y = json.loads((DIBUJOS / raza / "medidas.json").read_text("utf-8"))["boca"]
+    mascota.ajustes.tamano, mascota.direccion, mascota.raza = tamano, direccion, raza
+    v = poner(Objeto("hueso", 0, 0, en_boca=True, tamano=tamano))
+    if direccion < 0:
+        boca_x = 48 - boca_x
+    centro = QPoint(960 - 24 * tamano + boca_x * tamano, 1040 - 48 * tamano + boca_y * tamano)
+    assert v.pos() == centro - QPoint(8, 5) * tamano
+
+
+def test_al_cambiar_de_perro_pasa_a_la_boca_nueva(poner, mascota, otro_perro):
+    (otro_perro / "pug/medidas.json").write_text('{"alcance": 1.0, "boca": [30, 20]}', "utf-8")
+    v = poner(Objeto("hueso", 0, 0, en_boca=True, tamano=3))
+    antes = v.pos()
+    mascota.raza = "pug"
+    v.actualizar()
+    assert v.pos() == QPoint(888 + 90 - 24, 896 + 60 - 15) != antes
+
+
+@pytest.mark.parametrize("medidas", [
+    None, "{", "[]", "{}", '{"boca": 3}', '{"boca": [1]}', '{"boca": ["a", 2]}',
+    '{"boca": [99, 2]}', '{"boca": [NaN, 2]}', '{"boca": [true, 2]}'])
+def test_sin_una_boca_que_valga_usa_la_normal(poner, mascota, otro_perro, medidas):
+    normal = poner(Objeto("hueso", 0, 0, en_boca=True, tamano=3)).pos()
+    archivo = otro_perro / "pug/medidas.json"
+    archivo.unlink()
+    if medidas is not None:
+        archivo.write_text(medidas, "utf-8")
+    mascota.raza = "pug"
+    assert poner(Objeto("hueso", 0, 0, en_boca=True, tamano=3)).pos() == normal
+
+
+def test_un_objeto_que_no_cambia_ni_se_repinta_ni_se_mueve(poner):
+    objeto = Objeto("cama", 700, 1040, tamano=2)
+    v = poner(objeto)
+    v.pintadas = v.movidas = 0
+    for _ in range(5):
+        v.actualizar()
+        QApplication.processEvents()
+    assert (v.pintadas, v.movidas) == (0, 0)
+    objeto.x += 20
+    v.actualizar()
+    QApplication.processEvents()
+    assert v.movidas == 1
+
+
+def test_un_objeto_cambia_de_tamano(poner):
+    objeto = Objeto("cama", 700, 1040, tamano=2)
+    v = poner(objeto)
+    objeto.tamano = 3
+    v.actualizar()
+    assert v.size() == QSize(168, 60) and imagen(v).size() == v.size()
+
+
+@pytest.mark.parametrize("danado", [None, b"nada", "hueso"])
+def test_un_objeto_sin_su_dibujo_lo_dice(mascota, otro_perro, danado):
+    archivo = otro_perro / "objetos/cama.png"
+    if danado is None:
+        archivo.unlink()
+    else:
+        archivo.write_bytes((otro_perro / "objetos/hueso.png").read_bytes()
+                            if danado == "hueso" else danado)
+    with pytest.raises(ValueError, match="cama"):
+        VentanaObjeto(Objeto("cama", 0, 0), mascota)
+
+
+# Lanzar la pelota
+
+
+def mover_en(ventana, reloj, puntos):
+    for segundos, x, y in puntos:
+        reloj.ahora += segundos
+        arrastrar(ventana, x, y)
+
+
+def test_la_pelota_sigue_al_puntero_por_donde_se_agarro(pelota):
+    objeto = pelota._objeto
+    pulsar(pelota, 965, 1030)
+    assert objeto.agarrada and (objeto.x, objeto.y) == (960, 1040)
+    arrastrar(pelota, 765, 730)
+    assert (objeto.x, objeto.y) == (760, 740)
+    assert pelota.geometry() == QRect(760 - 18, 740 - 36, 36, 36)  # al momento
+
+
+def test_sale_con_la_velocidad_de_los_ultimos_100_ms(pelota, reloj):
+    pulsar(pelota, 960, 1030)
+    mover_en(pelota, reloj, [(1, 900, 1000), (0.02, 200, 200), (0.05, 300, 500),
+                             (0.05, 350, 450), (0.05, 400, 400)])
+    soltar(pelota, 400, 400)
+    [(vx, vy)] = pelota.lanzamientos
+    assert (vx, vy) == pytest.approx((1000, -1000))
+    assert not pelota._objeto.agarrada
+
+
+def test_si_el_puntero_estaba_quieto_cae_sin_mas(pelota, reloj):
+    pulsar(pelota, 960, 1030)
+    mover_en(pelota, reloj, [(0.02, 900, 900), (0.02, 700, 600)])
+    reloj.ahora += 0.2
+    soltar(pelota, 700, 600)
+    assert pelota.lanzamientos == [(0, 0)]
+
+
+def test_un_gesto_muy_corto_no_divide_por_cero(pelota):
+    pulsar(pelota, 960, 1030)
+    arrastrar(pelota, 990, 1030)
+    soltar(pelota, 990, 1030)
+    [(vx, vy)] = pelota.lanzamientos
+    assert vx > 0 and vy == 0
+
+
+def test_un_clic_en_la_pelota_no_la_lanza(pelota):
+    pelota._objeto.lanzar(2000, -500)
+    pulsar(pelota, 960, 1030)
+    arrastrar(pelota, 964, 1030)
+    soltar(pelota, 964, 1030)
+    assert pelota.lanzamientos == [] and not pelota._objeto.agarrada
+    pelota._objeto.avanzar(0.05, AREA)
+    assert pelota._objeto.x == 960  # se queda donde la pararon
+
+
+@pytest.mark.parametrize("perder", [
+    lambda v, qtbot: v.hide(),
+    lambda v, qtbot: v.close(),
+    lambda v, qtbot: (quitar_captura(v), qtbot.wait(100)),
+    lambda v, qtbot: pasar_por_encima(v, 905, 905),
+], ids=["ocultar", "cerrar", "captura", "sin_boton"])
+@pytest.mark.parametrize("arrastrando", [False, True])
+def test_si_se_pierde_el_raton_la_pelota_se_suelta(qtbot, pelota, perder, arrastrando):
+    pulsar(pelota, 960, 1030)
+    if arrastrando:
+        arrastrar(pelota, 900, 900)
+    perder(pelota, qtbot)
+    assert not pelota._objeto.agarrada
+    soltar(pelota, 900, 900)  # si llega tarde, no cuenta
+    assert pelota.lanzamientos == []
+
+
+def test_windows_quita_la_captura_al_soltar_y_aun_asi_se_lanza(pelota, reloj):
+    pulsar(pelota, 960, 1030)
+    mover_en(pelota, reloj, [(0.05, 1000, 1000), (0.05, 1100, 930)])
+    quitar_captura(pelota)  # llega antes que el aviso de soltar
+    soltar(pelota, 1100, 930)
+    assert len(pelota.lanzamientos) == 1 and pelota.lanzamientos[0][0] > 1000
+
+
+def test_el_boton_derecho_no_agarra_la_pelota(pelota):
+    pulsar(pelota, 960, 1030, DERECHO)
+    soltar(pelota, 960, 1030, DERECHO)
+    assert not pelota._objeto.agarrada and pelota.lanzamientos == []
+
+
+def test_de_la_boca_no_se_le_quita(pelota):
+    pelota._objeto.en_boca = True
+    pulsar(pelota, 960, 1030)
+    arrastrar(pelota, 800, 800)
+    soltar(pelota, 800, 800)
+    assert not pelota._objeto.agarrada and pelota.lanzamientos == []
+    assert (pelota._objeto.x, pelota._objeto.y) == (960, 1040)
+
+
+def test_si_deja_de_estar_agarrada_ya_no_sigue_al_puntero(pelota):
+    pulsar(pelota, 960, 1030)
+    arrastrar(pelota, 900, 900)
+    pelota._objeto.agarrada = False  # el juego manda
+    arrastrar(pelota, 500, 500)
+    soltar(pelota, 500, 500)
+    assert pelota._objeto.x == 900 and pelota.lanzamientos == []
+
+
+@pytest.mark.parametrize("en_boca", [False, True])
+def test_en_la_boca_los_clics_llegan_al_perrito(pelota, en_boca):
+    pelota._objeto.en_boca = en_boca
+    zona = ctypes.windll.user32.SendMessageW(
+        wintypes.HWND(int(pelota.winId())), 0x0084, 0, 0)  # WM_NCHITTEST
+    assert (zona == -1) is en_boca  # HTTRANSPARENT
