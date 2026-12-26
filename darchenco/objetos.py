@@ -4,9 +4,9 @@ Igual que la mascota, no sabe nada de Qt ni de Windows. x es el centro e y la
 base, en píxeles de pantalla.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from darchenco.mascota import GRAVEDAD, _centrar
+from darchenco.mascota import GRAVEDAD, centrar
 from darchenco.superficies import Rect
 
 # Ancho y alto de cada dibujo, sin ampliar.
@@ -44,12 +44,15 @@ class Objeto:
     def entrar(self, area: Rect) -> None:
         """Lo mete entero en la pantalla si asomaba fuera."""
         ancho, alto = self.medidas
-        self.x = _centrar(self.x, area.x, area.derecha, ancho)
+        self.x = centrar(self.x, area.x, area.derecha, ancho)
         self.y = min(max(self.y, area.y + alto), area.abajo)
 
 
 @dataclass(eq=False)
 class Pelota(Objeto):
+    agarrada: bool = False  # en la mano: no se mueve sola y se puede poner donde sea
+    # Por dónde ha pasado en el último avanzar(), paso a paso.
+    recorrido: list[tuple[float, float]] = field(default_factory=list, repr=False)
     _vx: float = 0.0
     _vy: float = 0.0
     _en_el_aire: bool = False
@@ -57,25 +60,31 @@ class Pelota(Objeto):
 
     @property
     def quieta(self) -> bool:
-        return not (self._en_el_aire or self._vx or self._vy)
+        return not (self.agarrada or self._en_el_aire or self._vx or self._vy)
 
     def lanzar(self, vx: float, vy: float) -> None:
         self._vx, self._vy = (
             min(max(v, -VELOCIDAD_MAXIMA), VELOCIDAD_MAXIMA) for v in (vx, vy)
         )
         self._en_el_aire = True
-        self.en_boca = False
+        self.en_boca = self.agarrada = False
 
     def parar(self) -> None:
         self._vx = self._vy = 0.0
         self._en_el_aire = False
 
     def avanzar(self, dt: float, area: Rect) -> None:
+        # Antes de moverla: si la pantalla ha encogido, no es que choque con el borde.
+        self.entrar(area)
+        self.recorrido = [(self.x, self.y)]
+        if self.agarrada:
+            self.parar()
+            return
         self._pendiente += dt
         while self._pendiente >= PASO:
             self._pendiente -= PASO
             self._dar_paso(area)
-        self.entrar(area)  # también si la pantalla cambia entre paso y paso
+            self.recorrido.append((self.x, self.y))
 
     def _dar_paso(self, area: Rect) -> None:
         if self.y < area.abajo:

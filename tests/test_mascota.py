@@ -436,15 +436,22 @@ def test_ocupado_no_pasea_ni_se_duerme(perro):
         pasar(perro, 1)
         assert (perro.estado, perro.x) == (Estado.QUIETO, x)
 
-def test_la_cuenta_para_dormir_no_corre_mientras_esta_ocupado(perro):
+def test_la_cuenta_para_dormir_empieza_de_cero_tras_estar_ocupado(perro):
     pasar(perro, 9 * 60)
     perro.ocupado = True
-    pasar(perro, 30 * 60)
+    pasar(perro, 1 / 30)
     perro.ocupado = False
-    pasar(perro, 30)
+    pasar(perro, 10 * 60 - 1)
     assert perro.estado != Estado.DORMIR
-    pasar(perro, 40)
+    pasar(perro, 2)
     assert perro.estado == Estado.DORMIR
+
+def test_cuenta_las_veces_que_lo_agarran(perro):
+    assert perro.agarres == 0
+    perro.agarrar(); perro.soltar()
+    perro.agarrar()
+    perro.clic(); perro.acariciar()
+    assert perro.agarres == 2
 
 def test_mostrar_funciona_estando_ocupado(perro):
     perro.ocupado = True

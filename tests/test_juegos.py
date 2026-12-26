@@ -164,6 +164,124 @@ def test_no_se_le_quita_de_la_boca(escena):
     assert pelota.en_boca and abs(pelota.x - escena.m.x) <= escena.m.lado / 2
 
 
+def segundos_en_atraparla(x, vx, vy, dt):
+    e = Escena(dt=dt)
+    e.m.x = x
+    e.j.empezar(Actividad.PELOTA)
+    e.paso()
+    pelota = e.objeto("pelota")
+    e.j.lanzar_pelota(vx, vy)
+    return e.hasta(lambda: pelota.en_boca)
+
+
+def test_una_pelota_rapida_no_lo_atraviesa_entre_dos_fotogramas():
+    tiempos = [segundos_en_atraparla(889, -1764, -1152, dt) for dt in (1 / 30, 0.1)]
+    assert abs(tiempos[0] - tiempos[1]) < 0.5
+
+
+def test_atraparla_apenas_depende_del_ritmo():
+    azar = random.Random(1)
+    diferencias = []
+    for _ in range(300):
+        tiro = azar.uniform(100, 1800), azar.uniform(-3000, 3000), azar.uniform(-3000, 1000)
+        lento, rapido = (segundos_en_atraparla(*tiro, dt) for dt in (0.1, 1 / 30))
+        diferencias.append(abs(lento - rapido))
+    diferencias.sort()
+    assert diferencias[round(300 * 0.95)] < 0.5
+    # En unas pocas la roza a un ritmo y al otro no, y hay que esperar a que vuelva a bajar.
+    assert diferencias[-1] < 8
+
+
+def test_no_la_atrapa_de_lejos_tras_una_caricia(escena):
+    """Lo que la pelota se mueve mientras lo acarician no cuenta como pasar por él."""
+    escena.poner_en(960)
+    escena.m.direccion = 1
+    escena.j.empezar(Actividad.PELOTA)
+    escena.paso()
+    pelota = escena.objeto("pelota")
+    escena.j.lanzar_pelota(1500, 0)
+    escena.pasar(0.5)
+    escena.m.acariciar()
+    pelota.x, pelota.y = 300, 1040
+    pelota.parar()
+    escena.hasta(lambda: not escena.m.mostrando)
+    escena.paso()
+    assert not pelota.en_boca
+    escena.hasta(lambda: pelota.en_boca)
+    assert abs(escena.m.x - 300) <= escena.m.lado / 2 + 5
+
+
+# La pelota en la mano
+
+def test_con_la_pelota_en_la_mano_espera_sin_limite(escena):
+    escena.j.empezar(Actividad.PELOTA)
+    escena.pasar(15)
+    pelota = escena.objeto("pelota")
+    pelota.agarrada = True
+    for x, y in ((escena.m.x + 5, 1030), (300, 500), (1700, 200)):
+        pelota.x, pelota.y = x, y
+        escena.pasar(40)
+        assert (pelota.x, pelota.y, pelota.en_boca) == (x, y, False)
+        assert escena.m.direccion == (1 if x > escena.m.x else -1)
+        assert escena.m.estado == Estado.QUIETO
+    pelota.agarrada = False  # la suelta sin lanzarla: siguen quedando 5 s
+    assert escena.hasta_acabar() == pytest.approx(5, abs=0.4)
+    assert escena.terminadas == [Actividad.PELOTA]
+
+
+def test_se_la_pueden_quitar_del_suelo_cuando_corre_a_por_ella(escena):
+    escena.j.empezar(Actividad.PELOTA)
+    escena.paso()
+    pelota = escena.objeto("pelota")
+    escena.j.lanzar_pelota(1500, 0)
+    escena.pasar(1)
+    assert escena.m.estado == Estado.CAMINAR
+    pelota.agarrada = True
+    pelota.x, pelota.y = escena.m.x + 10, 1000
+    escena.pasar(0.3)
+    x = escena.m.x
+    escena.pasar(60)
+    assert (escena.m.estado, escena.m.x, pelota.en_boca) == (Estado.QUIETO, x, False)
+    escena.j.lanzar_pelota(1200, -300)
+    assert not pelota.agarrada
+    escena.pasar(0.2)
+    assert not pelota.en_boca  # también ahora la deja alejarse
+    escena.hasta(lambda: pelota.en_boca)
+    escena.hasta(lambda: not pelota.en_boca)
+    assert escena.j.actividad == Actividad.PELOTA
+
+
+def test_agarrarla_de_su_boca_no_se_la_quita(escena):
+    escena.j.empezar(Actividad.PELOTA)
+    escena.paso()
+    pelota = escena.objeto("pelota")
+    escena.j.lanzar_pelota(1500, 0)
+    escena.hasta(lambda: pelota.en_boca)
+    pelota.agarrada = True
+    escena.hasta(lambda: not pelota.en_boca)
+    assert not pelota.agarrada
+    assert escena.hasta_acabar() == pytest.approx(20, abs=0.3)
+
+
+@pytest.mark.parametrize("acabar", [
+    lambda e: e.j.parar(),
+    lambda e: (e.m.agarrar(), e.paso()),
+    lambda e: e.j.empezar(Actividad.COMER),
+])
+def test_si_el_juego_acaba_con_la_pelota_en_la_mano_no_pasa_nada(escena, acabar):
+    escena.j.empezar(Actividad.PELOTA)
+    escena.paso()
+    pelota = escena.objeto("pelota")
+    pelota.agarrada = True
+    pelota.y = 500
+    escena.paso()
+    assert pelota.y == 500
+    acabar(escena)
+    escena.j.lanzar_pelota(900, -900)
+    escena.pasar(1)
+    assert "pelota" not in escena.nombres() and escena.j.actividad != Actividad.PELOTA
+
+
 # Cursor
 
 def test_el_cursor_quieto_encima_no_lo_hace_temblar(escena):
@@ -271,6 +389,24 @@ def test_si_no_esta_libre_el_hueso_espera(ocupar, liberar):
         assert e.j.actividad is None
     liberar(e)
     e.hasta(lambda: e.j.actividad == Actividad.HUESO, 10)
+
+
+def test_sin_juegos_por_su_cuenta_el_hueso_sigue_enterrado():
+    e = Escena(dt=0.1, juegos=False)
+    monton = enterrar(e)
+    for _ in range(20 * 600):
+        e.paso()
+        assert e.j.actividad is None
+    assert e.j.objetos == [monton]
+    e.m.ajustes.juegos = True
+    e.hasta(lambda: e.j.actividad == Actividad.HUESO, 16 * 60)
+    e.m.ajustes.juegos = False  # lo que ya ha empezado lo acaba
+    e.hasta_acabar()
+    assert e.terminadas == [Actividad.HUESO] * 2
+    enterrar(e)
+    assert e.j.empezar(Actividad.HUESO)  # del menú sí
+    e.hasta_acabar()
+    assert e.j.objetos == []
 
 
 def test_otro_juego_o_agarrarlo_no_pierden_el_hueso(escena):
@@ -383,6 +519,42 @@ def test_agarrarlo_cancela(actividad):
 
 
 @pytest.mark.parametrize("actividad", Actividad)
+def test_agarrarlo_y_soltarlo_entre_dos_fotogramas_tambien_cancela(actividad):
+    e = Escena(cama=True)
+    e.j.empezar(actividad)
+    e.pasar(0.3)
+    e.m.agarrar(); e.m.mover(500, 300); e.m.soltar()
+    e.paso()
+    assert (e.j.actividad, e.m.ocupado, e.m.estado) == (None, False, Estado.CAER)
+    e.pasar(2)
+    assert e.j.empezar(actividad)
+    e.pasar(0.3)
+    assert e.j.actividad == actividad
+
+
+def test_caerse_no_cancela():
+    e = Escena()
+    e.ventanas = [VENTANA]
+    e.poner_en(300, 390)
+    e.j.empezar(Actividad.COMER)
+    e.ventanas = []
+    e.paso()
+    assert e.m.estado == Estado.CAER
+    e.hasta_acabar()
+    assert e.terminadas == [Actividad.COMER]
+
+
+def test_no_se_duerme_nada_mas_jugar():
+    e = Escena(dt=0.1, minutos_dormir=1)
+    e.pasar(58)
+    e.j.empezar(Actividad.COMER)
+    e.hasta_acabar()
+    e.pasar(55)
+    assert e.m.estado != Estado.DORMIR
+    e.hasta_estado(Estado.DORMIR, 10)
+
+
+@pytest.mark.parametrize("actividad", Actividad)
 def test_desde_una_ventana_baja_primero(actividad):
     e = Escena(cama=True)
     e.ventanas = [VENTANA]
@@ -424,9 +596,26 @@ def test_si_no_llega_se_rinde(actividad):
     else:
         pytest.fail("siempre llegó")
     assert e.nombres() == ["cama"]
+    assert e.j.rendida == actividad
     x = e.m.x
     e.pasar(1)
     assert abs(e.m.x - x) <= 1
+    e.m.agarrar()
+    assert e.j.empezar(Actividad.PATA) is False and e.j.rendida == actividad
+    e.m.soltar()
+    e.pasar(2)
+    assert e.j.empezar(Actividad.PATA) and e.j.rendida is None
+    e.hasta_acabar()
+    assert e.j.rendida is None
+
+
+def test_agarrarlo_o_parar_no_es_rendirse(escena):
+    for cortar in (escena.j.parar, escena.m.agarrar):
+        escena.j.empezar(Actividad.COMER)
+        escena.paso()
+        cortar()
+        escena.paso()
+        assert escena.j.actividad is None and escena.j.rendida is None
 
 
 def test_nunca_corre_mas_de_lo_que_dan_las_patas():
@@ -520,7 +709,12 @@ def test_horas_de_todo_revuelto(semilla):
         if suerte < 0.0015:
             e.j.empezar(azar.choice(list(Actividad)))
         elif suerte < 0.007:
-            e.j.lanzar_pelota(azar.uniform(-4000, 4000), azar.uniform(-4000, 4000))
+            pelota = next((o for o in e.j.objetos if o.nombre == "pelota"), None)
+            if pelota and azar.random() < 0.5:
+                pelota.agarrada = True
+                pelota.x, pelota.y = azar.uniform(-3000, 4000), azar.uniform(-500, 2000)
+            else:
+                e.j.lanzar_pelota(azar.uniform(-4000, 4000), azar.uniform(-4000, 4000))
         elif suerte < 0.0075:
             e.m.agarrar()
             agarrado = azar.randint(1, 30)
@@ -554,7 +748,7 @@ def test_horas_de_todo_revuelto(semilla):
         assert e.m.ocupado == (e.j.actividad is not None)
         seguido = seguido + e.dt if e.j.actividad and e.j.actividad == anterior else 0.0
         anterior = e.j.actividad
-        assert seguido < 400, anterior
+        assert seguido < 900, anterior  # en la mano no hay límite, pero pronto la sueltan
         nombres = e.nombres()
         assert len(nombres) == len(set(nombres)) <= 3
         assert ("cama" in nombres) == e.m.ajustes.cama

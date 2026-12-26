@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from enum import StrEnum
 
 from darchenco.estados import Estado
-from darchenco.mascota import DT_MAXIMO, SEGUNDOS_CLIC, Mascota, _centrar
+from darchenco.mascota import DT_MAXIMO, SEGUNDOS_CLIC, Mascota, centrar
 from darchenco.objetos import Objeto, Pelota
 from darchenco.superficies import Rect
 
@@ -56,6 +56,7 @@ class Juegos:
     def __init__(self, mascota: Mascota, azar: random.Random):
         self.mascota = mascota
         self.actividad: Actividad | None = None
+        self.rendida: Actividad | None = None  # la que dejó por tardar, hasta que empiece otra
         self.objetos: list[Objeto] = []  # de detrás a delante
         self._azar = azar
         self._guion: Iterator[None] = iter(())
@@ -64,6 +65,7 @@ class Juegos:
         self._cursor = (0.0, 0.0)
         self._reloj = 0.0  # segundos de la actividad
         self._limite = 0.0  # cuándo se rinde, en ese reloj
+        self._agarres = 0  # los de la mascota al empezar
         self._lanzada = False
         self._hasta_desenterrar = 0.0
 
@@ -74,6 +76,8 @@ class Juegos:
         self._acabar()
         self._quedarse_ahi()
         self.actividad = actividad
+        self.rendida = None
+        self._agarres = self.mascota.agarres
         self.mascota.ocupado = True
         self._reloj = 0.0
         self._nuevo_paso()
@@ -92,7 +96,10 @@ class Juegos:
             self._lanzada = True
 
     def avanzar(self, dt: float, area: Rect, cursor: tuple[float, float]) -> Actividad | None:
-        """Devuelve la actividad que acaba de terminar bien, si la hay."""
+        """Devuelve la actividad que acaba de terminar bien, si la hay.
+
+        Si la deja porque tarda demasiado, devuelve None y queda apuntada en rendida.
+        """
         self._dt = min(max(dt, 0.0), DT_MAXIMO)
         self._area = area
         self._cursor = cursor
@@ -102,10 +109,16 @@ class Juegos:
         return terminada
 
     def _seguir_guion(self) -> Actividad | None:
-        self._reloj += self._dt
+        pelota = self._buscar("pelota")
+        if not (pelota and pelota.agarrada):  # con ella en la mano no corre ningún plazo
+            self._reloj += self._dt
         # Agarrarlo o mandarlo a dormir manda más que el juego.
-        interrumpido = self.mascota.estado in (Estado.COLGADO, Estado.DORMIR)
-        if interrumpido or self._reloj > self._limite:
+        m = self.mascota
+        if m.agarres != self._agarres or m.estado == Estado.DORMIR:
+            self._cancelar()
+            return None
+        if self._reloj > self._limite:
+            self.rendida = self.actividad
             self._cancelar()
             return None
         if not self.mascota.bajar_al_suelo():
@@ -145,7 +158,7 @@ class Juegos:
         self._hasta_desenterrar -= self._dt
         m = self.mascota
         libre = not (m.ocupado or m.mostrando or m.estado in (*EN_EL_AIRE, Estado.DORMIR))
-        if self._hasta_desenterrar <= 0 and libre:
+        if self._hasta_desenterrar <= 0 and libre and m.ajustes.juegos:
             self.empezar(Actividad.HUESO)
 
     # Guiones
@@ -181,24 +194,27 @@ class Juegos:
         pelota = self._sacar(Pelota("pelota", m.x, m.y))
         self._dejar_delante(pelota)
         self._lanzada = False
-        for _ in range(LANZAMIENTOS):
+        traidas = 0
+        while traidas < LANZAMIENTOS:
             yield from self._vigilar(pelota, ESPERA_PELOTA, lambda: self._lanzada)
             if not self._lanzada:
                 return
+            self._lanzada = False
             yield from self._vigilar(pelota, REACCION)
             yield from self._ir(
                 lambda: pelota.x,
                 PRISA_PELOTA,
-                # Si bota por encima de él, espera a que baje.
-                listo=lambda: self._a_mano(pelota.x) and m.y - pelota.y <= m.lado / 2,
+                listo=lambda: pelota.agarrada or self._lanzada or self._alcanza(pelota),
             )
+            if pelota.agarrada or self._lanzada:
+                continue  # se la han quitado por el camino: vuelta a esperar
             self._mirar_a(pelota.x)
             pelota.parar()
             pelota.en_boca = True
-            self._lanzada = False  # ya aquí: la pueden lanzar nada más soltarla
             yield from self._ensenar(Estado.ATRAPAR, SEGUNDOS_ATRAPAR)
             yield from self._ir(lambda: sitio, PRISA_PELOTA)
             self._dejar_delante(pelota)
+            traidas += 1
             yield  # que se vea en el suelo, también la última vez
 
     def _enterrar(self) -> Iterator[None]:
@@ -251,7 +267,7 @@ class Juegos:
         self._nuevo_paso()
         orden = None
         while True:
-            x = _centrar(destino(), self._area.x, self._area.derecha, m.lado)
+            x = centrar(destino(), self._area.x, self._area.derecha, m.lado)
             ahi = abs(m.x - x) <= 1
             if not m.mostrando:
                 if listo() if listo else ahi:
@@ -264,7 +280,7 @@ class Juegos:
 
     def _limitar(self, prisa: float) -> float:
         m = self.mascota
-        andando = m.ajustes.velocidad * m._rasgo("velocidad")
+        andando = m.ajustes.velocidad * m.rasgo("velocidad")
         return min(prisa, VELOCIDAD_MAXIMA * m.lado / andando)
 
     def _ensenar(self, estado: Estado, segundos: float) -> Iterator[None]:
@@ -282,6 +298,8 @@ class Juegos:
     ) -> Iterator[None]:
         """Se queda mirando ese objeto ese tiempo, o hasta que listo()."""
         self._nuevo_paso()
+        if self.mascota.estado == Estado.CAMINAR:
+            self._quedarse_ahi()
         fin = self._reloj + segundos
         while self._reloj < fin and not listo():
             self._mirar_a(objeto.x)
@@ -292,6 +310,14 @@ class Juegos:
     def _a_mano(self, x: float) -> bool:
         return abs(self.mascota.x - x) <= self.mascota.lado / 2
 
+    def _alcanza(self, pelota: Pelota) -> bool:
+        """Si ha pasado a su lado y baja; mientras bota por encima de él, no.
+
+        Se mira todo su recorrido: una rápida lo cruza entre dos fotogramas.
+        """
+        m = self.mascota
+        return any(self._a_mano(x) and m.y - y <= m.lado / 2 for x, y in pelota.recorrido)
+
     def _mirar_a(self, x: float) -> None:
         if x != self.mascota.x:
             self.mascota.direccion = 1 if x > self.mascota.x else -1
@@ -301,7 +327,7 @@ class Juegos:
         m = self.mascota
         lado = -1 if m.x <= x else 1
         sitio = x + lado * m.lado / 2
-        cabe = sitio == _centrar(sitio, self._area.x, self._area.derecha, m.lado)
+        cabe = sitio == centrar(sitio, self._area.x, self._area.derecha, m.lado)
         return sitio if cabe else x - lado * m.lado / 2
 
     def _x_cama(self) -> float:
@@ -338,6 +364,8 @@ class Juegos:
         for objeto in self.objetos:
             objeto.tamano = m.ajustes.tamano
             if objeto.en_boca:
+                if isinstance(objeto, Pelota):
+                    objeto.agarrada = False  # de la boca no se le quita
                 # Más o menos en el hocico; el punto exacto depende del dibujo.
                 objeto.x = m.x + m.direccion * m.lado / 3
                 objeto.y = m.y - m.lado / 3

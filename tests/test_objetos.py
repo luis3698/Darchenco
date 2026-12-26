@@ -90,6 +90,45 @@ def test_al_encoger_la_pantalla_entra():
     assert (cama.x, cama.y) == (1380 - 84, 730)
 
 
+@pytest.mark.parametrize("x, vx, sentido", [(1900, -1500, -1), (1900, 1500, -1), (20, 1500, 1)])
+def test_al_encoger_no_se_da_la_vuelta_si_ya_volvia(x, vx, sentido):
+    chica = Rect(100, 0, 1280, 1040)
+    p = lanzada(vx, -300, x)
+    p.avanzar(1 / 30, chica)
+    antes = p.x
+    p.avanzar(1 / 30, chica)
+    assert (p.x - antes) * sentido > 20
+
+
+def test_al_subir_el_suelo_no_corta_el_vuelo():
+    p = lanzada(0, -1500)
+    p.avanzar(1 / 30, Rect(0, 0, 1920, 700))
+    p.avanzar(1 / 30, Rect(0, 0, 1920, 700))
+    assert p.y < 700 - 60
+
+
+def test_agarrada_no_se_mueve_y_al_lanzarla_se_suelta():
+    p = lanzada(1500, -900)
+    p.avanzar(0.1, AREA)
+    p.agarrada = True
+    p.x, p.y = 700, 400
+    for _ in range(20):
+        p.avanzar(0.1, AREA)
+        assert (p.x, p.y, p.quieta) == (700, 400, False)
+    p.x, p.y = 5000, -90
+    p.avanzar(0.1, AREA)
+    assert dentro(p, AREA)
+    p.agarrada = False  # sin lanzarla no conserva la velocidad que llevaba
+    p.x, p.y = 700, 400
+    p.avanzar(0.1, AREA)
+    assert p.x == 700 and p.y > 400
+    p.agarrada = True
+    p.lanzar(600, 0)
+    assert not p.agarrada
+    p.avanzar(0.1, AREA)
+    assert p.x > 740
+
+
 def test_cada_objeto_es_unico():
     """Dos iguales en el mismo sitio no se confunden y sirven de clave."""
     a, b = Objeto("hueso", 1, 2), Objeto("hueso", 1, 2)

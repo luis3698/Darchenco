@@ -41,7 +41,7 @@ class _Salto:
     tiempo: float = 0.0
 
 
-def _centrar(x: float, x1: float, x2: float, lado: int) -> float:
+def centrar(x: float, x1: float, x2: float, lado: int) -> float:
     """La x más cercana en la que el perrito no cuelga por ningún lado."""
     if x2 - x1 <= lado:
         return (x1 + x2) / 2
@@ -77,6 +77,7 @@ class Mascota:
         self.direccion = 1
         self.andado = 0.0  # píxeles dados a pie, sin contar lo que lo lleva una ventana
         self.ocupado = False  # otro lo dirige: ni pasea, ni gesticula ni se duerme solo
+        self.agarres = 0  # veces que lo han agarrado, para notar también las muy breves
         self.energia = 1.0  # multiplica el rasgo paseo
         self.sopor = 1.0  # multiplica el rasgo sueno
         self._azar = azar
@@ -134,8 +135,8 @@ class Mascota:
             superficies = [s for s in superficies if s.id == ID_SUELO]
         self._descontar_mostrado(dt)
         if not self._agarrado:
-            if not self.ocupado:
-                self._sin_atencion += dt
+            # Estar ocupado cuenta como atención: no se duerme nada más acabar.
+            self._sin_atencion = 0.0 if self.ocupado else self._sin_atencion + dt
             self._moverse(dt, superficies)
             self._mantener_en_el_area()
         self._previas = superficies
@@ -166,6 +167,7 @@ class Mascota:
         self._atender()
         self._mostrado = None
         self._agarrado = True
+        self.agarres += 1
         self._superficie = None
         self._salto = None
 
@@ -179,7 +181,7 @@ class Mascota:
             self._atender()
             self._agarrado = False
             self._velocidad_caida = 0.0
-            self.x = _centrar(self.x, self._area.x, self._area.derecha, self.lado)
+            self.x = centrar(self.x, self._area.x, self._area.derecha, self.lado)
             self.y = max(self.y, self._area.y)
 
     def dormir(self) -> None:
@@ -292,14 +294,14 @@ class Mascota:
         area = self._area
         if not (area.x <= self.x <= area.derecha and area.y <= self.y <= area.abajo):
             self._posar(suelo(area))
-        self.x = _centrar(self.x, area.x, area.derecha, self.lado)
+        self.x = centrar(self.x, area.x, area.derecha, self.lado)
 
     def _dentro_de(self, superficie: Superficie, x: float) -> float:
-        return _centrar(x, superficie.x1, superficie.x2, self.lado)
+        return centrar(x, superficie.x1, superficie.x2, self.lado)
 
     # Qué hace cuando está apoyado
 
-    def _rasgo(self, nombre: str) -> float:
+    def rasgo(self, nombre: str) -> float:
         """Multiplicador de la raza: paseo, velocidad o sueno."""
         raza = RAZAS.get(self.raza) if self.ajustes.caracter else None
         return getattr(raza, nombre) if raza else 1.0
@@ -317,7 +319,7 @@ class Mascota:
             if self.ocupado:
                 self._quedarse_quieto()
                 return
-            sueno = self._rasgo("sueno") * self.sopor
+            sueno = self.rasgo("sueno") * self.sopor
             if self._sin_atencion * sueno >= self.ajustes.minutos_dormir * 60:
                 self.dormir()
             if self._dormido:
@@ -353,7 +355,7 @@ class Mascota:
         self._reposado += dt
         minimo, maximo = REPOSO[self.ajustes.paseo]
         reposo = minimo + (maximo - minimo) * self._suerte_reposo
-        if self._reposado * self._rasgo("paseo") * self.energia >= reposo:
+        if self._reposado * self.rasgo("paseo") * self.energia >= reposo:
             self._destino = self._elegir_destino()
             return
         self._resta_gesto -= dt
@@ -375,7 +377,7 @@ class Mascota:
         falta = destino - self.x
         if falta:
             self.direccion = 1 if falta > 0 else -1
-        paso = self.ajustes.velocidad * self._rasgo("velocidad") * self._prisa * dt
+        paso = self.ajustes.velocidad * self.rasgo("velocidad") * self._prisa * dt
         if abs(falta) > paso:
             self.x += self.direccion * paso
             self.andado += paso
