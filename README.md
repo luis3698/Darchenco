@@ -168,7 +168,9 @@ Todo se cambia desde la ventana de ajustes y **se guarda al momento**. Se abre c
 
 ### Menú del icono
 
-<img src="docs/imagenes/menu.png" alt="Menú del icono de Darchenco" align="right">
+<p align="center">
+  <img src="docs/imagenes/menu.png" alt="Menú del icono de Darchenco">
+</p>
 
 | Opción | Qué hace |
 |---|---|
@@ -183,8 +185,6 @@ Todo se cambia desde la ventana de ajustes y **se guarda al momento**. Se abre c
 | **Iniciar con Windows** | Lo abre al encender el PC |
 | **Ajustes** | Abre la ventana de ajustes |
 | **Salir** | Cierra Darchenco |
-
-<br clear="right">
 
 ### Tu perro
 
@@ -289,7 +289,7 @@ Cualquier otro que instales con `ollama pull` aparece en la lista.
 ## Cómo está hecho
 
 ```mermaid
-flowchart LR
+flowchart TD
     M[Micrófono] --> V[Detector de voz<br>Silero]
     V --> O[Oído<br>Whisper]
     O --> N{¿Dijo<br>Darchenco?}
