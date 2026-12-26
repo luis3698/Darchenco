@@ -20,8 +20,10 @@ GESTO_MINIMO = 0.01
 # botón. Solo si el aviso no llega en este tiempo es que se ha perdido de verdad.
 ESPERA_SOLTAR = 50  # ms
 BOCA = (42, 25)  # la del shiba, por si falta la de una raza
-CUENCOS = {"cuenco_comida", "cuenco_agua"}
-X_CUENCO = 44  # su centro en el dibujo del perrito, para que el hocico quede encima
+# El centro, en el dibujo del perrito, de lo que va siempre junto a él: el cuenco,
+# bajo el hocico; la tierra, saliendo de las patas.
+X_JUNTO = {"cuenco_comida": 44, "cuenco_agua": 44, "tierra": 48}
+FOTOGRAMAS = {"tierra": 4}  # los demás tienen uno
 
 _WM_NCHITTEST = 0x0084
 _HTTRANSPARENT = -1
@@ -41,8 +43,12 @@ class VentanaObjeto(VentanaSuelta):
     lanzada = Signal(float, float)  # en píxeles por segundo
 
     def __init__(self, objeto: Objeto, mascota: Mascota,
-                 reloj: Callable[[], float] = time.perf_counter):
-        """Lanza ValueError si falta su dibujo o no mide lo que debe."""
+                 reloj: Callable[[], float] = time.perf_counter,
+                 fotograma: Callable[[], int] = lambda: 0):
+        """fotograma() dice cuál toca, si tiene varios.
+
+        Lanza ValueError si falta su dibujo o no mide lo que debe.
+        """
         super().__init__()
         self.nombre = objeto.nombre
         self._objeto = objeto
@@ -50,11 +56,16 @@ class VentanaObjeto(VentanaSuelta):
         self._reloj = reloj
         ruta = DIBUJOS / "objetos" / f"{objeto.nombre}.png"
         self._original = QImage(str(ruta))
-        if self._original.size() != QSize(*MEDIDAS[objeto.nombre]):
+        self._medidas = QSize(*MEDIDAS[objeto.nombre])
+        self._fotogramas = FOTOGRAMAS.get(objeto.nombre, 1)
+        if self._original.size() != QSize(
+                self._medidas.width() * self._fotogramas, self._medidas.height()):
             raise ValueError(f"{ruta} falta, está dañado o no mide lo que debe")
         self._es_pelota = isinstance(objeto, Pelota)
         self.setWindowFlag(Qt.WindowTransparentForInput, not self._es_pelota)
-        self._ampliado = QPixmap()
+        self._que_fotograma = fotograma
+        self.fotograma = 0
+        self._ampliados: dict[tuple[int, int, bool], QPixmap] = {}
         self._raza: str | None = None  # la dueña de esa boca
         self._boca = BOCA
         self._gesto: list[tuple[float, QPointF]] = []  # por dónde va el puntero
@@ -64,11 +75,21 @@ class VentanaObjeto(VentanaSuelta):
 
     def actualizar(self) -> None:
         """La pone donde esté el objeto, si algo ha cambiado."""
-        medidas = QSize(*self._objeto.medidas)
-        if medidas != self._ampliado.size():
-            self._ampliado = QPixmap.fromImage(self._original.scaled(
-                medidas, Qt.IgnoreAspectRatio, Qt.FastTransformation))
-        self._ensenar(self._ampliado, QRect(self._sitio(), medidas))
+        self.fotograma = self._que_fotograma() % self._fotogramas
+        self._ensenar(self._ampliar(), QRect(self._sitio(), QSize(*self._objeto.medidas)))
+
+    def _ampliar(self) -> QPixmap:
+        """Lo que toca enseñar, a su tamaño. Cada dibujo se amplía una sola vez."""
+        volteado = self._fotogramas > 1 and self._mascota.direccion < 0
+        clave = self._objeto.tamano, self.fotograma, volteado
+        if clave not in self._ampliados:
+            ancho, alto = self._medidas.toTuple()
+            dibujo = self._original.copy(self.fotograma * ancho, 0, ancho, alto)
+            if volteado:
+                dibujo = dibujo.flipped(Qt.Horizontal)
+            self._ampliados[clave] = QPixmap.fromImage(dibujo.scaled(
+                QSize(*self._objeto.medidas), Qt.IgnoreAspectRatio, Qt.FastTransformation))
+        return self._ampliados[clave]
 
     def _sitio(self) -> QPoint:
         objeto = self._objeto
@@ -77,8 +98,8 @@ class VentanaObjeto(VentanaSuelta):
             centro = self._en_el_perrito(*self._mirar_boca())
             return QPoint(redondear(centro.x() - ancho / 2), redondear(centro.y() - alto / 2))
         x = objeto.x
-        if objeto.nombre in CUENCOS:
-            x = self._en_el_perrito(X_CUENCO, 0).x()
+        if objeto.nombre in X_JUNTO:
+            x = self._en_el_perrito(X_JUNTO[objeto.nombre], 0).x()
         return QPoint(redondear(x - ancho / 2), redondear(objeto.y) - alto)
 
     def _mirar_boca(self) -> tuple[float, float]:

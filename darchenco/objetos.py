@@ -9,13 +9,14 @@ from dataclasses import dataclass, field
 from darchenco.mascota import GRAVEDAD, centrar
 from darchenco.superficies import Rect
 
-# Ancho y alto de cada dibujo, sin ampliar.
+# Ancho y alto de cada dibujo, sin ampliar. El de la tierra, de cada fotograma.
 MEDIDAS = {
     "pelota": (12, 12),
     "hueso": (16, 10),
     "cuenco_comida": (20, 12),
     "cuenco_agua": (20, 12),
     "monton": (18, 8),
+    "tierra": (28, 20),
     "cama": (56, 20),
 }
 

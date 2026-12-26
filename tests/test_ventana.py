@@ -958,3 +958,33 @@ def test_en_la_boca_los_clics_llegan_al_perrito(pelota, en_boca):
     zona = ctypes.windll.user32.SendMessageW(
         wintypes.HWND(int(pelota.winId())), 0x0084, 0, 0)  # WM_NCHITTEST
     assert (zona == -1) is en_boca  # HTTRANSPARENT
+
+
+# La tierra que salta al escarbar
+
+
+@pytest.mark.parametrize("direccion", [1, -1])
+@pytest.mark.parametrize("tamano", [1, 2, 3])
+def test_la_tierra_va_al_paso_del_perrito_y_se_voltea_con_el(
+        qtbot, mascota, direccion, tamano):
+    from PySide6.QtGui import QImage
+
+    from darchenco.ventana_objeto import DIBUJOS, X_JUNTO
+    mascota.direccion, mascota.ajustes.tamano = direccion, tamano
+    fotograma = 0
+    v = VentanaObjeto(Objeto("tierra", 960, 1040, tamano=tamano), mascota,
+                      fotograma=lambda: fotograma)
+    qtbot.addWidget(v)
+    tira = QImage(str(DIBUJOS / "objetos/tierra.png")).convertToFormat(QImage.Format_ARGB32)
+    for fotograma in (0, 1, 2, 3, 1):
+        v.actualizar()
+        esperado = tira.copy(28 * fotograma, 0, 28, 20)
+        if direccion < 0:
+            esperado = esperado.flipped(Qt.Horizontal)
+        visto = v._dibujo.toImage().convertToFormat(QImage.Format_ARGB32)
+        assert v.size() == QSize(28, 20) * tamano
+        assert visto == esperado.scaled(v.size())
+    centro = X_JUNTO["tierra"] if direccion > 0 else 48 - X_JUNTO["tierra"]
+    assert v.geometry().center().x() + 1 == pytest.approx(
+        960 + (centro - 24) * tamano, abs=1)
+    assert v.y() + v.height() == 1040

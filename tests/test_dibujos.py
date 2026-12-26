@@ -29,6 +29,7 @@ NOVEDADES = {  # fotogramas, milisegundos y si se repite
     Estado.ESCARBAR: (4, 100, True), Estado.OLFATEAR: (4, 180, True)}
 OBJETOS = {"pelota": (12, 12), "hueso": (16, 10), "cuenco_comida": (20, 12),
            "cuenco_agua": (20, 12), "monton": (18, 8), "cama": (56, 20)}
+RECTA_MAXIMA = 13  # la de la cara del pug, la mayor de los dibujos de la 1A
 
 
 def leer_tiempos():
@@ -165,6 +166,23 @@ def test_objetos(nombre):
     assert len({color for _, color in objeto.getcolors() if color[3]}) <= 16
 
 
+def test_la_tierra_salta():
+    tira = Image.open(D / "objetos" / "tierra.png")
+    assert tira.mode == "RGBA" and tira.size == (4 * 28, 20)
+    assert {valor for _, valor in tira.getchannel("A").getcolors()} == {0, 255}
+    monton = Image.open(D / "objetos" / "monton.png")
+    assert {c for _, c in tira.getcolors()} <= {c for _, c in monton.getcolors()}  # la misma
+    cuadros = [tira.crop((x, 0, x + 28, 20)) for x in range(0, tira.width, 28)]
+    for cuadro in cuadros:
+        pedazos = [t for t in trozos(cuadro) if len(t) > 1]
+        assert len(pedazos) >= 5 and len({len(t) for t in pedazos}) >= 3  # sueltos y desiguales
+        izquierda, arriba, derecha, _ = cuadro.getchannel("A").getbbox()
+        assert izquierda >= 1 and arriba >= 1 and derecha <= 27  # no se corta ni pisa a otro
+        for pedazo in pedazos:  # se ve también sobre un fondo casi negro
+            assert any(sum(cuadro.getpixel(p)[:3]) >= 180 for p in pedazo)
+    assert len({cuadro.tobytes() for cuadro in cuadros}) == 4
+
+
 def test_el_catalogo_y_los_dibujos_van_a_la_par():
     assert {raza.id: list(raza.colores) for raza in RAZAS.values()} == {
         raza: list(piezas.colores) for raza, piezas in PIEZAS.items()}
@@ -267,7 +285,8 @@ def test_al_beber_se_ve_la_lengua_sobre_el_cuenco(raza, color):
 
 def trozos(cuadro):
     """Los píxeles pintados, juntos los que se tocan aunque sea en diagonal; primero el mayor."""
-    faltan = {(x, y) for x in range(48) for y in range(48) if cuadro.getpixel((x, y))[3]}
+    ancho, alto = cuadro.size
+    faltan = {(x, y) for x in range(ancho) for y in range(alto) if cuadro.getpixel((x, y))[3]}
     juntos = []
     while faltan:
         trozo, nuevos = set(), {faltan.pop()}
@@ -280,20 +299,33 @@ def trozos(cuadro):
     return sorted(juntos, key=len, reverse=True)
 
 
+def recta_derecha(perro, desde=0):
+    """Las filas seguidas en que el perro acaba, por la derecha, en la misma columna."""
+    mayor = seguidas = 0
+    anterior = None
+    for y in range(desde, 48):
+        borde = max((x for x, fila in perro if fila == y), default=None)
+        seguidas = 0 if borde is None else seguidas + 1 if borde == anterior else 1
+        mayor, anterior = max(mayor, seguidas), borde
+    return mayor
+
+
 @pytest.mark.parametrize("raza, color", PERROS)
-def test_la_tierra_salta_suelta_delante_de_las_patas(raza, color):
-    sitios = []
-    for cuadro in cuadros_de(Image.open(D / raza / color / "escarbar.png")):
-        perro, *terrones = trozos(cuadro)
-        assert len(terrones) == 3
-        assert [len(t) for t in terrones] == sorted({len(t) for t in terrones}, reverse=True)
-        assert len(terrones[0]) >= 20
-        for terron in terrones:
-            assert min(x for x, _ in terron) > 24  # delante, nunca bajo la cola
-            claros = [p for p in terron if sum(cuadro.getpixel(p)[:3]) >= 180]
-            assert len(claros) >= 2  # se ven también sobre un fondo casi negro
-        sitios.append(sorted(min(t) for t in terrones))
-    assert all(uno != otro for uno, otro in zip(sitios, sitios[1:]))
+@pytest.mark.parametrize("estado", list(NOVEDADES))
+def test_las_novedades_no_acaban_en_un_corte_recto(raza, color, estado):
+    for cuadro in cuadros_de(Image.open(D / raza / color / f"{estado.value}.png")):
+        assert recta_derecha(trozos(cuadro)[0]) <= RECTA_MAXIMA
+
+
+@pytest.mark.parametrize("raza, color", PERROS)
+def test_al_escarbar_solo_esta_el_perro_y_mueve_las_patas(raza, color):
+    cuadros = cuadros_de(Image.open(D / raza / color / "escarbar.png"))
+    for cuadro in cuadros:
+        perro, *sueltos = trozos(cuadro)
+        assert not sueltos  # la tierra es un objeto aparte
+        assert recta_derecha(perro, desde=30) <= 6  # las patas de delante no se aplastan
+    patas = [cuadro.crop((24, 34, 48, 48)).tobytes() for cuadro in cuadros]
+    assert len(set(patas)) == 4
 
 
 def test_muestra_sin_extension_y_en_carpeta_nueva(tmp_path):
@@ -311,8 +343,7 @@ OSCURO, MOTA, LINEA, IRIS, PARPADO = (
     "#2a2430", "#c060d0", "#e0a050", "#58b8f0", "#90a8d0")
 NEGRO = SHIBA.colores["naranja"] | {
     "1": "#1a1620", "2": OSCURO, "3": OSCURO, "4": OSCURO, "5": OSCURO,
-    "m": MOTA, "L": LINEA, "I": IRIS, "P": PARPADO,
-    "a": SHIBA.colores["naranja"]["b"]}  # para no pasar de 16, como cualquier paleta
+    "m": MOTA, "L": LINEA, "I": IRIS, "P": PARPADO}
 CADERA = (8, 36, 2, 2)  # mota del tronco justo donde nace la pata trasera
 
 

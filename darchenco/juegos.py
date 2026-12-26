@@ -235,9 +235,10 @@ class Juegos:
         sitio = self._azar.uniform(self._area.x, self._area.derecha)
         yield from self._ir(lambda: sitio)
         self._dejar_delante(hueso)
+        # Desde ya: si lo cortan a medias, el hueso queda enterrado.
+        self._sacar(Objeto("monton", hueso.x, hueso.y))
         yield from self._ensenar(Estado.ESCARBAR, SEGUNDOS_ESCARBAR)
         self.objetos.remove(hueso)
-        self._sacar(Objeto("monton", hueso.x, hueso.y))
 
     def _desenterrar(self) -> Iterator[None]:
         monton = self._buscar("monton")

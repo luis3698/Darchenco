@@ -810,3 +810,14 @@ def test_desenterrar_solo_es_cosa_suya(escena):
     assert escena.j.pedida
     escena.hasta(lambda: escena.j.actividad == Actividad.HUESO, 16 * 60)
     assert not escena.j.pedida
+
+
+def test_el_monton_se_ve_desde_que_empieza_a_escarbar(escena):
+    escena.j.empezar(Actividad.HUESO)
+    escena.hasta_estado(Estado.ESCARBAR)
+    assert sorted(escena.nombres()) == ["hueso", "monton"]
+    x = escena.objeto("monton").x
+    escena.pasar(1)
+    escena.m.agarrar()  # a medias, el hueso ya está bajo la tierra
+    escena.paso()
+    assert escena.nombres() == ["monton"] and escena.objeto("monton").x == x

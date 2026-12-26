@@ -1731,3 +1731,38 @@ def test_la_pelota_en_la_mano_no_se_mueve_fuera_de_la_zona(darchenco, mundo, x, 
     raton_en(QEvent.MouseButtonRelease, QPointF(x, y), Qt.LeftButton, Qt.NoButton)
     pasar(darchenco, mundo, 0.05)
     assert darchenco._area.contains(ventana.geometry())
+
+
+@pytest.mark.parametrize("enterrado", [False, True])
+def test_la_tierra_salta_solo_mientras_escarba(darchenco, mundo, enterrado):
+    a = darchenco
+    if enterrado:
+        a.compania.empezar(Actividad.HUESO)
+        hasta(a, mundo, lambda: a.compania.juegos.actividad is None)
+    a.compania.empezar(Actividad.HUESO)
+    vistos = set()
+    while a.compania.juegos.actividad:
+        pasar(a, mundo, 0.05)
+        assert ("tierra" in objetos(a)) is (a.mascota.estado == Estado.ESCARBAR)
+        if "tierra" in objetos(a):
+            assert "monton" in objetos(a)
+            [tierra] = [v for v in a.compania.ventanas if v.nombre == "tierra"]
+            assert tierra.fotograma == a.ventana.fotograma
+            vistos.add(tierra.fotograma)
+    assert vistos == {0, 1, 2, 3}
+
+
+def test_un_clic_mientras_escarba_quita_la_tierra_y_luego_vuelve(darchenco, mundo):
+    a = darchenco
+    a.compania.empezar(Actividad.HUESO)
+    hasta(a, mundo, lambda: a.mascota.estado == Estado.ESCARBAR)
+    clic(a)
+    pasar(a, mundo, 0.1)
+    assert a.mascota.estado == Estado.FELIZ and "tierra" not in objetos(a)
+    hasta(a, mundo, lambda: "tierra" in objetos(a), 3)
+
+
+def test_ensenar_escarbar_no_levanta_tierra(darchenco, mundo):
+    darchenco.icono.animaciones.actions()[list(Estado).index(Estado.ESCARBAR)].trigger()
+    pasar(darchenco, mundo, 0.2)
+    assert darchenco.mascota.estado == Estado.ESCARBAR and objetos(darchenco) == []

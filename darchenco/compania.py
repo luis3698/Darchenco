@@ -54,6 +54,7 @@ class Compania(QObject):
         self._azar = azar
         self._ultimo_segundo = reloj()
         self._vistas: dict[Objeto, VentanaObjeto] = {}
+        self._tierra = Objeto("tierra", 0, 0)  # la que salta al escarbar
         self._sin_dibujo: set[str] = set()  # los que no se pueden enseñar
         self._en_espera: Actividad | None = None  # espera a que pise algo
         self._dormia = False
@@ -187,7 +188,7 @@ class Compania(QObject):
 
     def actualizar(self, visible: bool = True) -> None:
         """Enseña cada objeto donde esté. Sin el perrito a la vista no sale ninguno."""
-        objetos = self.juegos.objetos if visible and self._ventana.isVisible() else []
+        objetos = self._a_la_vista() if visible and self._ventana.isVisible() else []
         for objeto in [o for o in self._vistas if o not in objetos]:
             ventana = self._vistas.pop(objeto)
             ventana.hide()
@@ -204,11 +205,19 @@ class Compania(QObject):
                 ventana.show()
             self._ordenar()
 
+    def _a_la_vista(self) -> list[Objeto]:
+        m, juegos = self._mascota, self.juegos
+        if juegos.actividad != Actividad.HUESO or m.estado != Estado.ESCARBAR:
+            return juegos.objetos
+        self._tierra.x, self._tierra.y, self._tierra.tamano = m.x, m.y, m.ajustes.tamano
+        return [*juegos.objetos, self._tierra]
+
     def _crear(self, objeto: Objeto) -> VentanaObjeto | None:
         if objeto.nombre in self._sin_dibujo:
             return None
         try:
-            ventana = VentanaObjeto(objeto, self._mascota, self._reloj)
+            ventana = VentanaObjeto(objeto, self._mascota, self._reloj,
+                                    lambda: self._ventana.fotograma)
         except Exception:
             self._sin_dibujo.add(objeto.nombre)
             registro.warning("No se puede enseñar %s; se sigue sin él", objeto.nombre,
