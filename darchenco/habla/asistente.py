@@ -1,5 +1,6 @@
 """El asistente en marcha: escucha en segundo plano y avisa a la pantalla con señales."""
 import logging
+import queue
 import threading
 
 import httpx
@@ -28,6 +29,17 @@ def contestar(mensajes, sistema, responder, silenciado=lambda: False):
         yield "Ahora no puedo pensar: comprueba que Ollama esté abierto."
 
 
+def afinar(texto: str, audio: bytes, preciso, dirigida: bool, sirve) -> str:
+    """Si iba para él y no sale una orden clara, se vuelve a oír con el modelo preciso."""
+    from darchenco.habla.nombre import contiene_nombre, quitar_nombre
+
+    if not (dirigida or contiene_nombre(texto)) or sirve(quitar_nombre(texto)):
+        return texto
+    mejor = preciso(audio)
+    # Sin el nombre ya no se le atendería: en ese caso vale lo primero.
+    return mejor if mejor and (dirigida or contiene_nombre(mejor)) else texto
+
+
 class Asistente(QObject):
     estado = Signal(str)  # "listo", "atento", "pensando", "hablando" o "reposo"
     oido = Signal(str)    # lo que se le dijo a él
@@ -35,8 +47,10 @@ class Asistente(QObject):
     fallo = Signal(str)
     ciudad_pedida = Signal(str)
 
-    def __init__(self, ajustes):
+    def __init__(self, ajustes, agenda=None):
         super().__init__()
+        self.agenda = agenda
+        self._anuncios: queue.Queue[str] = queue.Queue()
         self.ajustes = ajustes
         self._parar = threading.Event()
         self._hilo: threading.Thread | None = None
@@ -83,6 +97,13 @@ class Asistente(QObject):
                 yield "El modelo en línea no contesta, uso el local. "
         yield from cerebro.responder(mensajes, cliente, self.ajustes.modelo_local)
 
+    def anunciar(self, texto: str) -> bool:
+        """Lo dirá en cuanto esté libre. Falso si ahora no puede hablar."""
+        if not (self.ajustes.voz and self._conversacion):
+            return False
+        self._anuncios.put(texto)
+        return True
+
     def atender(self) -> None:
         """Como si se hubiera dicho su nombre: lo siguiente que se diga es para él."""
         if self._conversacion:
@@ -106,10 +127,11 @@ class Asistente(QObject):
         from darchenco.habla.audio import Audio
         from darchenco.habla.conversacion import Accion, Conversacion, Escucha
         from darchenco.habla.oido import Oido
-        from darchenco.habla.ordenes import Sistema
+        from darchenco.habla.ordenes import Sistema, se_entiende
         from darchenco.habla.voz import Voz
 
-        oido = Oido("small" if self.ajustes.oido_preciso else "base")
+        preciso = Oido("small")
+        oido = preciso if self.ajustes.oido_preciso else Oido("base")
         voz = Voz(rutas.VOZ)
 
         def sintetizar(texto: str) -> bytes:
@@ -123,7 +145,7 @@ class Asistente(QObject):
         with httpx.Client(base_url=cerebro.URL_OLLAMA,
                           timeout=httpx.Timeout(30, connect=3)) as cliente, \
                 httpx.Client(timeout=httpx.Timeout(20, connect=5)) as internet:
-            sistema = Sistema(lambda: self.ajustes.ciudad, self.ciudad_pedida.emit)
+            sistema = Sistema(lambda: self.ajustes.ciudad, self.ciudad_pedida.emit, self.agenda)
             responder = partial(contestar, sistema=sistema,
                                 responder=partial(self._pensar, cliente=cliente, internet=internet))
             with Audio(None, eco=True) as audio, Escucha(audio, SileroVoiceActivityDetector()) as escucha:
@@ -136,12 +158,18 @@ class Asistente(QObject):
                         if ocupado and not conversacion.ocupado:
                             ocupado = False
                             self.estado.emit("reposo")
+                        if not conversacion.ocupado and not audio.hablando and not self._anuncios.empty():
+                            audio.reproducir(voz.sintetizar(self._anuncios.get()))
                         oida = escucha.siguiente(0.2)
                         if oida is None:
                             continue
                         texto = oido.transcribir(oida.audio)
                         if not texto:
                             continue
+                        if oido is not preciso:
+                            texto = afinar(texto, oida.audio, preciso.transcribir,
+                                           conversacion.en_ventana(oida.inicio),
+                                           lambda frase: se_entiende(frase, sistema))
                         accion = conversacion.oir(texto, oida.inicio)
                         if accion is Accion.IGNORAR:
                             continue  # no iba con él: ni se enseña ni se guarda

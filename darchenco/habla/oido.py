@@ -4,10 +4,11 @@ import numpy as np
 from faster_whisper import WhisperModel
 
 from darchenco.habla.rutas import MODELOS
-# El nombre en frases enteras (suelto, `base` se lo comía) y ejemplos de órdenes: con ellos
-# `base` pasó de 24 a unas 40 frases exactas de 48 con voz sintética.
-CONTEXTO = ("Darchenco, abre Google Chrome. Sube el volumen. ¿Qué clima hace? ¿Va a llover mañana? "
-            "¿Cómo está el equipo? Cierra la ventana del navegador.")
+# El nombre en frases enteras (suelto, `base` se lo comía) y un ejemplo de cada tipo de orden,
+# que mejora mucho lo que entiende.
+CONTEXTO = ("Darchenco, abre Google Chrome. Sube el volumen. ¿Qué clima hace? Pon un temporizador "
+            "de 10 minutos. Recuérdame a las 8 de la noche. Pon una alarma. Cierra la ventana del "
+            "navegador.")
 # Sin voz, Whisper repite el contexto: se descarta por la probabilidad de que no haya voz.
 UMBRAL_SIN_VOZ = 0.3  # medido: hasta 0,04 con voz y desde 0,50 con ruido
 UMBRAL_CONFIANZA = None  # con un valor, conservaría el ruido que cree entender bien

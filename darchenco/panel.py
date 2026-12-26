@@ -306,7 +306,9 @@ class Panel(QWidget):
                                placeholderText="Pega tu clave y pulsa Intro")
         self.clave.returnPressed.connect(self._guardar_clave)
         filas.addRow("Clave", self.clave)
-        self.preciso = self._casilla("Oído más preciso (tarda 1,5 segundos más)", "oido_preciso")
+        self.preciso = self._casilla("Usar siempre el oído preciso (más lento)", "oido_preciso")
+        self.avisar = self._casilla("Avisar si la memoria o el disco se llenan", "avisar_equipo")
+        columna.addWidget(self.avisar, 0, Qt.AlignLeft)
         self.inicio = QCheckBox("Iniciar con Windows")
         self.inicio.setChecked(inicio.activado())
         self.inicio.clicked.connect(self.inicio_pedido)
@@ -449,6 +451,7 @@ class Panel(QWidget):
             if not self.ciudad.hasFocus():
                 self.ciudad.setText(ajustes.ciudad)
             self.preciso.setChecked(ajustes.oido_preciso)
+            self.avisar.setChecked(ajustes.avisar_equipo)
             self.en_linea.setCurrentIndex(self.en_linea.findData(ajustes.en_linea))
             modelos = _modelos_locales()
             if ajustes.modelo_local not in modelos:
