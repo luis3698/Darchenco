@@ -90,6 +90,7 @@ def _redondear(valor: float) -> int:
 
 class VentanaPerrito(QWidget):
     menu_pedido = Signal(QPoint)  # dónde abrirlo, en la pantalla
+    tocado = Signal()  # un clic normal sobre él
 
     def __init__(self, mascota: Mascota, reloj: Callable[[], float] = time.perf_counter):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
@@ -214,6 +215,7 @@ class VentanaPerrito(QWidget):
             self._olvidar_boton()
             if es_clic:
                 self._mascota.clic()
+                self.tocado.emit()
         elif evento.button() == Qt.RightButton and not self._arrastrando:
             self.menu_pedido.emit(evento.globalPosition().toPoint())
 

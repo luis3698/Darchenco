@@ -9,11 +9,15 @@ from dataclasses import replace
 
 from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPalette, QPen
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QCheckBox,
+from PySide6.QtWidgets import (QComboBox, QAbstractButton, QApplication, QButtonGroup, QCheckBox,
                                QFocusFrame, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton,
                                QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
+import httpx
+
+from darchenco import inicio
+from darchenco.habla import en_linea
 from darchenco.ajustes import Ajustes
 from darchenco.estados import Estado
 from darchenco.icono import cara, icono_de
@@ -173,6 +177,7 @@ class Galeria(QWidget):
 class Panel(QWidget):
     cambiado = Signal(Ajustes)
     carpeta_pedida = Signal()
+    inicio_pedido = Signal(bool)
 
     def __init__(self, ajustes: Ajustes, perro: tuple[str, str]):
         super().__init__(None, Qt.Window)
@@ -194,6 +199,8 @@ class Panel(QWidget):
         self._montar_perro(columna)
         self._separar(columna)
         self._montar_perrito(columna)
+        self._separar(columna)
+        self._montar_asistente(columna)
         self._separar(columna)
         self._montar_sistema(columna)
         columna.addStretch()
@@ -276,6 +283,42 @@ class Panel(QWidget):
                                       "esconder_pantalla_completa")
         for casilla in (self.subir_ventanas, self.globo, self.esconder):
             columna.addWidget(casilla, 0, Qt.AlignLeft)
+
+    def _montar_asistente(self, columna: QVBoxLayout) -> None:
+        columna.addWidget(self._titulo("Asistente"))
+        filas = self._formulario(columna)
+        self.ciudad = QLineEdit(maxLength=60, placeholderText="Para el clima")
+        self.ciudad.editingFinished.connect(
+            lambda: self.ciudad.text().strip() != self._ajustes.ciudad
+            and self._cambiar(ciudad=self.ciudad.text().strip()))
+        filas.addRow("Tu ciudad", self.ciudad)
+        self.modelo = QComboBox()
+        self.modelo.textActivated.connect(lambda m: self._cambiar(modelo_local=m))
+        filas.addRow("Modelo en tu PC", self.modelo)
+        self.en_linea = QComboBox()
+        self.en_linea.addItem("Ninguno (todo queda en tu PC)", "")
+        for clave, (nombre, _, _) in en_linea.PROVEEDORES.items():
+            self.en_linea.addItem(nombre, clave)
+        self.en_linea.activated.connect(
+            lambda _: self._cambiar(en_linea=self.en_linea.currentData()))
+        filas.addRow("Modelo en internet", self.en_linea)
+        self.clave = QLineEdit(echoMode=QLineEdit.Password,
+                               placeholderText="Pega tu clave y pulsa Intro")
+        self.clave.returnPressed.connect(self._guardar_clave)
+        filas.addRow("Clave", self.clave)
+        self.preciso = self._casilla("Oído más preciso (tarda 1,5 segundos más)", "oido_preciso")
+        self.inicio = QCheckBox("Iniciar con Windows")
+        self.inicio.setChecked(inicio.activado())
+        self.inicio.clicked.connect(self.inicio_pedido)
+        columna.addWidget(self.preciso, 0, Qt.AlignLeft)
+        columna.addWidget(self.inicio, 0, Qt.AlignLeft)
+
+    def _guardar_clave(self) -> None:
+        proveedor = self.en_linea.currentData()
+        if proveedor and self.clave.text().strip():
+            en_linea.guardar_clave(proveedor, self.clave.text())
+            self.clave.clear()
+            self.clave.setPlaceholderText("Clave guardada")
 
     def _montar_sistema(self, columna: QVBoxLayout) -> None:
         columna.addWidget(self._titulo("Sistema"))
@@ -403,6 +446,16 @@ class Panel(QWidget):
             self.subir_ventanas.setChecked(ajustes.subir_ventanas)
             self.globo.setChecked(ajustes.globo)
             self.esconder.setChecked(ajustes.esconder_pantalla_completa)
+            if not self.ciudad.hasFocus():
+                self.ciudad.setText(ajustes.ciudad)
+            self.preciso.setChecked(ajustes.oido_preciso)
+            self.en_linea.setCurrentIndex(self.en_linea.findData(ajustes.en_linea))
+            modelos = _modelos_locales()
+            if ajustes.modelo_local not in modelos:
+                modelos.append(ajustes.modelo_local)
+            self.modelo.clear()
+            self.modelo.addItems(modelos)
+            self.modelo.setCurrentText(ajustes.modelo_local)
         finally:
             self._refrescando = False
 
@@ -450,6 +503,14 @@ class Panel(QWidget):
     def closeEvent(self, evento) -> None:
         self.terminar_de_escribir()
         super().closeEvent(evento)
+
+
+def _modelos_locales() -> list[str]:
+    try:
+        respuesta = httpx.get("http://127.0.0.1:11434/api/tags", timeout=0.5)
+        return [m["name"] for m in respuesta.json()["models"]]
+    except (httpx.HTTPError, ValueError, KeyError):
+        return []
 
 
 def _limpiar(nombre: str) -> str:
