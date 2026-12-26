@@ -37,7 +37,16 @@ INTERROGACION = [".ddd.", "dd.dd", "...dd", "..dd.", "..dd.", ".....", "..dd."]
 PUNTO = ["dd", "dd"]
 ZETA = ["dddddd", "...dd.", "..dd..", ".dd...", "dddddd"]
 ZETA_PEQUEÑA = ["dddd", "..d.", ".d..", "dddd"]
-TERRON = ["22.", "211"]
+# De mayor a menor.
+TERRONES = ([".eee.", "eeeeE", "eeEEE", ".EEE."], ["ee.", "eeE", ".EE"], ["ee", "eE"])
+HUECO_TIERRA = 8  # columnas libres delante de él para que se vean saltar
+TIERRA = {"e": "#bf8a56", "E": "#7c4c30"}  # dos tonos del montón
+
+CRANEO_MINIMO = 5.5   # radio desde el que una forma de la cabeza es cráneo o moflete, y no hocico
+ALCANCE_BOCA_ARRIBA = 0.8  # con menos, tumbado no se le distinguen las patas
+OREJA_POR_DETRAS = 6  # ancho máximo de una oreja caída vista desde atrás
+# Con estos ojos, el brillo de la nariz parecería un ojo abierto.
+OJOS_SIN_BRILLO = ("dormidos", "bostezo", "risa", "muertos")
 
 
 def articular(cadera, tobillo, huesos, codo):
@@ -55,10 +64,12 @@ def articular(cadera, tobillo, huesos, codo):
 class Perro:
     """Monta las piezas de una raza en las posturas comunes."""
 
-    def __init__(self, piezas: Piezas, acerca=0):
-        """`acerca` es lo que se arrima la cabeza al cuerpo, para que quepan los más largos."""
+    def __init__(self, piezas: Piezas, acerca=0, hueco=0):
+        """`acerca` es lo que se arrima la cabeza al cuerpo, para que quepan los más largos, y
+        `hueco`, lo que se deja libre delante."""
         self.piezas = piezas
         self.acerca = acerca
+        self.hueco = hueco
         self.rasgos = RASGOS | piezas.cabeza.rasgos
         for ojos, otros in ("risa", "felices"), ("bostezo", "cerrados"):
             if not self.rasgos["ojos", ojos]:
@@ -118,7 +129,7 @@ class Perro:
             rasgo(["RR"], punto)
         for punto in cabeza.cejas:
             rasgo(["CC"], punto)
-        rasgo(self.rasgos["nariz_dormida" if ojos == "dormidos" else "nariz"], cabeza.nariz)
+        rasgo(self.rasgos["nariz_dormida" if ojos in OJOS_SIN_BRILLO else "nariz"], cabeza.nariz)
         if abre:
             cara = self.abrir_boca(cara, sitio.pixel(*cabeza.boca), abre)
         else:
@@ -141,7 +152,11 @@ class Perro:
 
     @staticmethod
     def abrir_boca(cara, boca, abre):
-        """Baja la mandíbula, con su pelo, y deja ver la lengua en el hueco."""
+        """Baja la mandíbula, con su pelo, y deja ver la lengua en el hueco.
+
+        Por delante la cierra una línea del color de la boca, que en los perros oscuros es clara:
+        sobre un escritorio negro, el hueco no se distinguiría del fondo.
+        """
         bx, by = boca
         abierta = {}
         for (x, y), letra in cara.items():
@@ -155,15 +170,26 @@ class Perro:
                     abierta[x, by + i] = "p" if lengua else "k"
                 if abre > 4 and x in (bx - 1, bx + 2):
                     abierta[x, by + 1] = "d"  # colmillos
+        for i in range(1, abre + 1):
+            fila = [x for x in range(bx - 5, bx + 5) if abierta.get((x, by + i)) in ("k", "p", "d")]
+            if fila:
+                abierta[max(fila), by + i] = "M"
+        for x in range(bx - 3, bx + 5):
+            if (x, by + abre) in abierta:
+                abierta[x, by + abre] = "M"
         return abierta
 
     def nuca(self, sitio):
         """La cabeza vista por detrás: sin cara ni hocico, con una oreja a cada lado."""
         cabeza, pelajes = self.piezas.cabeza, self.piezas.pelajes
         # El hocico son las formas pequeñas o que acaban en punta.
-        craneo = tuple(f for f in cabeza.cuerpo.formas if min(f[2], f[-1]) >= 5.5 and f[2] > 6)
+        craneo = tuple(f for f in cabeza.cuerpo.formas if min(f[2], f[-1]) >= CRANEO_MINIMO)
         cuadro = volumen(craneo, {"base": pelajes.get("manto", pelajes["base"])}, sitio)
         letra, puntos = cabeza.orejas["normal"][0][0]
+        if cabeza.orejas_delante:
+            fuera, dentro = min(x for x, _ in puntos), max(x for x, _ in puntos)
+            estrecha = min(1, OREJA_POR_DETRAS / (dentro - fuera))
+            puntos = tuple((fuera + (x - fuera) * estrecha, y) for x, y in puntos)
         for lado in (sitio, replace(sitio, espejo=True)):
             oreja = plano(letra, puntos, lado)
             if cabeza.orejas_delante:
@@ -188,11 +214,12 @@ class Perro:
         poner(cuadro, collar, "K")
         poner(cuadro, self.cabeza(sitio, **gesto), "K")
 
-    def pata(self, cual, cadera, pie, pisa=True, capas=(), grosor=1.0, firme=False):
+    def pata(self, cual, cadera, pie, pisa=True, capas=(), grosor=1.0, firme=0.0):
         """Pata que va de la cadera al pie; si no pisa, se estira hacia él.
 
         `capas` son las manchas del tronco que siguen sobre ella, como en `volumen`; `grosor`, lo
-        que ensancha el muslo. Una pata `firme` cambia de largo para llegar al pie sin encogerse.
+        que ensancha el muslo. Con `firme`, la pata cambia de largo para llegar al pie: 1 es recta y
+        algo más la deja doblada.
         """
         lejana = cual.endswith("lejana")
         medidas = self.piezas.trasera if cual.startswith("trasera") else self.piezas.delantera
@@ -210,7 +237,7 @@ class Perro:
             giro = math.atan2(x - px, py - y)
         huesos = medidas.huesos
         if firme:
-            largo = 1.1 * math.dist(cadera, tobillo) / sum(huesos)
+            largo = firme * math.dist(cadera, tobillo) / sum(huesos)
             huesos = tuple(hueso * max(0.5, min(1.8, largo)) for hueso in huesos)
         rodilla = articular(cadera, tobillo, huesos, medidas.codo)
         formas = ((x, y, r_cadera, *rodilla, r_rodilla), (*rodilla, r_rodilla, *tobillo, r_tobillo),
@@ -222,7 +249,7 @@ class Perro:
                        suave=1)
 
     def poner_pata(self, cuadro, postura, sitio, cual, pie, pisa=True, bordeada=False,
-                   firme=False, capa=True):
+                   firme=0.0, capa=True, borde=None):
         """Pata del tronco puesto en `sitio`; `pie` recibe la cadera y da el punto al que llega.
 
         Las lejanas van detrás del cuerpo. Las cercanas nacen de él sin borde, salvo `bordeada`.
@@ -235,7 +262,7 @@ class Perro:
             pata = self.pata(cual, cadera, pie(*cadera), pisa,
                              [(*mancha, sitio) for mancha in postura.capa if capa], postura.grosor,
                              firme)
-            borde, desde = self.borde_patas, -LADO if bordeada else cadera[1] + 1
+            borde, desde = borde or self.borde_patas, -LADO if bordeada else cadera[1] + 1
         poner(cuadro, recortar(pata, SUELO), borde, desde)
 
     def de_pie(self, dy=0, pasos=((0, 0),) * 4, cola_dy=0, cabeza_dy=0, vaiven=0.0, giro=0.0,
@@ -339,13 +366,14 @@ class Perro:
         """
         postura = self.piezas.posturas["de_pie"]
         sitio = Sitio(dx, dy, giro, postura.patas["trasera"][:2])
-        tope = LADO - 3.2 - 1.9 * self.piezas.delantera.radios[3]  # sin salirse del cuadro
+        # Hasta dónde llega un pie sin salirse del cuadro.
+        tope = LADO - self.hueco - 3.2 - 1.9 * self.piezas.delantera.radios[3]
         if cabeza[1] > 6:
             postura = self.con_cuello(postura, sitio, cabeza)
 
         def pisar(cual, paso):
             pie = min(tope, postura.patas[cual][2] + paso[0]), PISADA - paso[1]
-            self.poner_pata(cuadro, postura, sitio, cual, lambda x, y: pie, firme=True)
+            self.poner_pata(cuadro, postura, sitio, cual, lambda x, y: pie, firme=1.1)
 
         tras, dela, tras_lejos, dela_lejos = pasos
         cuadro = self.cuerpo(self.piezas.cola, Sitio(*sitio.pixel(*postura.cola), giro + vaiven),
@@ -410,7 +438,7 @@ class Perro:
         for cual, pie in ("delantera", delantera), ("trasera", trasera):
             if pie:
                 self.poner_pata(cuadro, postura, Sitio(), cual, lambda x, y: pie, pisa=False,
-                                bordeada=True, firme=True, capa=False)
+                                bordeada=True, firme=1.1, capa=False)
         return cuadro
 
     def boca_arriba(self, giro, delanteras, traseras, cabeza=(0, 0), vuelta=False, vaiven=1.0,
@@ -419,6 +447,10 @@ class Perro:
         cabeza queda del revés."""
         postura = self.piezas.posturas["panza_arriba"]
         alcance = postura.alcance or self.piezas.alcance
+        cortas = alcance < ALCANCE_BOCA_ARRIBA
+        if cortas:  # se estiran y se bordean, que si no se funden con el cuerpo
+            alcance = ALCANCE_BOCA_ARRIBA
+            postura = replace(postura, grosor=min(postura.grosor, 0.75))
         sitio = Sitio(giro=giro, eje=postura.eje)
         tronco = self.tronco(postura, sitio)
         dy = SUELO - max(y for _, y in tronco)
@@ -427,7 +459,8 @@ class Perro:
         def estirar(cual, pie):
             self.poner_pata(cuadro, postura, sitio, cual,
                             lambda x, y: (x + pie[0] * alcance, y + pie[1] * alcance),
-                            pisa=False, bordeada=True)
+                            pisa=False, bordeada=True, firme=1.02 if cortas else 0,
+                            borde="K" if cortas else None)
 
         cuadro = self.cuerpo(self.piezas.cola, Sitio(*sitio.pixel(*postura.cola), giro + vaiven),
                              suave=1)
@@ -474,29 +507,59 @@ class Perro:
         poner(cuadro, self.tronco(postura, sitio), "K")
         for cual, avance in ("delantera", 8), ("trasera", 5):
             pie = postura.patas[cual][2] + avance * self.piezas.alcance, PISADA
-            self.poner_pata(cuadro, postura, sitio, cual, lambda x, y: pie, firme=True)
+            self.poner_pata(cuadro, postura, sitio, cual, lambda x, y: pie, firme=1.1)
         self.poner_cabeza(cuadro, lugar, **gesto)
         return recortar(cuadro, SUELO)
 
 
-def encajado(dibujar):
-    """Hace que los fotogramas de un estado no toquen los lados del cuadro.
+def encajar(dibujar, piezas, hueco=0):
+    """Los fotogramas de un estado, sin tocar los lados del cuadro y con `hueco` libre delante.
 
-    Se mueven todos igual, para que no resbale. Si no caben, se arrima la cabeza al cuerpo y, si
-    tampoco, cada uno se mueve lo que necesite.
+    Si no caben, se arrima la cabeza al cuerpo, lo justo para moverlos lo menos posible. Se mueven
+    todos igual, para que no resbale, salvo el que ni así cabe.
     """
-    def cuadros(perro):
-        for acerca in range(6):
-            tira = dibujar(Perro(perro.piezas, acerca))
-            lados = [(min(x for x, _ in cuadro), max(x for x, _ in cuadro)) for cuadro in tira]
-            izquierda, derecha = min(i for i, _ in lados), max(d for _, d in lados)
-            if derecha - izquierda <= LADO - 3:
-                break
-        comun = max(1 - izquierda, 0) or min(LADO - 2 - derecha, 0)
-        pasos = [max(1 - i, min(LADO - 2 - d, comun)) for i, d in lados]
-        return [{(x + dx, y): letra for (x, y), letra in cuadro.items()}
-                for cuadro, dx in zip(tira, pasos)]
-    return cuadros
+    tope, mejor = LADO - 2 - hueco, None
+    for acerca in range(9):
+        tira = dibujar(Perro(piezas, acerca, hueco))
+        lados = [(min(x for x, _ in cuadro), max(x for x, _ in cuadro)) for cuadro in tira]
+        izquierda, derecha = min(i for i, _ in lados), max(d for _, d in lados)
+        comun = max(1 - izquierda, 0) or min(tope - derecha, 0)
+        pasos = [max(1 - i, min(tope - d, comun)) for i, d in lados]
+        # Peor que mover es que resbale, y peor aún que no quepa.
+        coste = (any(d + paso > tope for (_, d), paso in zip(lados, pasos)), len(set(pasos)) > 1,
+                 max(map(abs, pasos)))
+        if mejor is None or coste < mejor[0]:
+            mejor = coste, tira, pasos
+        if derecha + max(comun, 0) <= tope:  # arrimarla más ya no serviría de nada
+            break
+    _, tira, pasos = mejor
+    return [{(x + dx, y): letra for (x, y), letra in cuadro.items()}
+            for cuadro, dx in zip(tira, pasos)]
+
+
+def encajado(dibujar):
+    return lambda perro: encajar(dibujar, perro.piezas)
+
+
+def echar_tierra(cuadro, fase):
+    """Terrones que saltan en arco desde las patas de delante, sin tocar al perro ni entre sí."""
+    paso = max(x for x, y in cuadro if y > SUELO - 4)
+    ocupado = set(cuadro)
+    for i, terron in enumerate(TERRONES):
+        t = (0.2 + 0.3 * i + 0.25 * fase) % 1
+        x, y = paso + 1 + 9 * t, 41 - 92 * t * (1 - t)
+        sitios = []
+        for a in range(paso - 4, LADO - 1 - len(terron[0])):
+            for b in range(2, SUELO + 1 - len(terron)):
+                borde = contorno(mapa(terron, a, b), {})
+                if not any((c + e, d + f) in ocupado for c, d in borde
+                           for e in (-1, 0, 1) for f in (-1, 0, 1)):
+                    sitios.append((math.dist((a, b), (x, y)), a, b))
+        _, a, b = min(sitios)
+        pieza = contorno(mapa(terron, a, b), {})
+        cuadro = cuadro | pieza
+        ocupado |= set(pieza)
+    return cuadro
 
 
 # --- Estados: cada función devuelve los fotogramas de un perro ---------------
@@ -611,7 +674,7 @@ def comer(perro):
 
 @encajado
 def beber(perro):
-    baja = perro.hasta(33)
+    baja = perro.hasta(29)
     return [perro.terminar(perro.inclinado(0.16, cabeza=(0, baja + c), cabeza_giro=0.1, ojos=o,
                                            boca=b))
             for c, o, b in ((0, "medio", "cerrada"), (0, "medio", "lengua"),
@@ -665,26 +728,28 @@ def rodar(perro):
 @encajado
 def muerto(perro):
     tiesas, vencidas = ((0, -13), (3, -13)), ((4, -12), (7, -11))
+    # Las de delante no se inclinan: asomarían sueltas por encima de la cabeza.
+    delante, delante_vencidas = ((0, -13), (-3, -13)), ((-1, -12), (-4, -11))
     susto, teatro = ({"ojos": o, "boca": b} for o, b in (("grandes", "grande"),
                                                          ("muertos", "lengua")))
     return [perro.terminar(cuadro) for cuadro in (
         perro.de_pie(giro=-0.3, cabeza_dy=2, **susto),
         perro.boca_arriba(-0.35, ((6, -8), (9, -6)), ((-6, -10), (-2, -12)), **susto),
-        perro.boca_arriba(0, tiesas, tiesas, **teatro),
-        perro.boca_arriba(0, vencidas, vencidas, (-1, 1), **teatro))]
+        perro.boca_arriba(0, delante, tiesas, **teatro),
+        perro.boca_arriba(0, delante_vencidas, vencidas, (-1, 1), **teatro))]
 
 
-@encajado
 def escarbar(perro):
-    baja = perro.hasta(28)
-    # La tierra sale hacia atrás: asoma entre las patas y por detrás de ellas.
-    tierra = ([(21, 42), (2, 35)], [(17, 38), (3, 29)], [(22, 43), (2, 41)], [(19, 40), (4, 32)])
     cercana, lejana = ((15, 6), (6, 0), (0, 0), (8, 4)), ((0, 0), (6, 4), (10, 6), (4, 0))
-    return [perro.terminar(perro.inclinado(0.24, 0, 0, ((0, 0), cerca, (0, 0), lejos),
-                                           (-1, baja + i % 2), v, boca="lengua"),
-                           *(mapa(TERRON, *terron) for terron in terrones))
-            for i, (cerca, lejos, v, terrones) in enumerate(
-                zip(cercana, lejana, (0, 0.2, 0.3, 0.1), tierra))]
+
+    def dibujar(perro):
+        baja = perro.hasta(28)
+        return [perro.terminar(perro.inclinado(0.24, 0, 0, ((0, 0), cerca, (0, 0), lejos),
+                                               (-1, baja + i % 2), v, boca="lengua"))
+                for i, (cerca, lejos, v) in enumerate(zip(cercana, lejana, (0, 0.2, 0.3, 0.1)))]
+
+    return [echar_tierra(cuadro, i)
+            for i, cuadro in enumerate(encajar(dibujar, perro.piezas, HUECO_TIERRA))]
 
 
 @encajado
@@ -733,8 +798,21 @@ def punto_boca(piezas):
 
 # --- Salida ------------------------------------------------------------------
 
+def con_tierra(paleta):
+    """Añade los tonos de la tierra; si ya hay 16 colores, los del perro que más se acercan."""
+    def rgb(color):
+        return bytes.fromhex(color[1:])
+
+    paleta, propios = dict(paleta), {paleta[x] for x in set(paleta) - set("kKtTYGp")}
+    for letra, color in TIERRA.items():
+        if len(set(paleta.values())) >= 16:
+            color = min(propios - {paleta.get("e")}, key=lambda c: math.dist(rgb(c), rgb(color)))
+        paleta[letra] = color
+    return paleta
+
+
 def a_imagen(dibujo, paleta, nombre):
-    paleta = {letra: paleta[otra] for letra, otra in SUPLENTES.items()} | paleta
+    paleta = {letra: paleta[otra] for letra, otra in SUPLENTES.items()} | con_tierra(paleta)
     imagen = Image.new("RGBA", (LADO, LADO))
     for (x, y), letra in dibujo.items():
         if not (0 <= x < LADO and 0 <= y < LADO):

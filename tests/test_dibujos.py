@@ -226,6 +226,76 @@ def test_dormido_se_ven_los_ojos_cerrados(raza):
                 assert sum(alrededor) / len(alrededor) >= 50, (color, sorted(ojo))
 
 
+@pytest.mark.parametrize("raza, color", PERROS)
+def test_los_dos_ojos_del_muerto_contrastan(raza, color):
+    piezas = PIEZAS[raza]
+    paleta = {letra: piezas.colores[color][otra] for letra, otra in SUPLENTES.items()
+              if otra in piezas.colores[color]} | piezas.colores[color]
+    perro = Perro(piezas)
+    sitio = perro.sitio_cabeza(10, 10)
+    rasgos = perro.rasgos["ojos", "muertos"]
+    con_ojos = perro.cabeza(sitio, ojos="muertos", boca="lengua")
+    for filas, (x, y) in zip(rasgos, piezas.cabeza.ojos):
+        x, y = sitio.pixel(x, y)
+        x -= len(filas[0]) // 2
+        aspa = {(x + i, y + j) for j, fila in enumerate(filas) for i, letra in enumerate(fila)
+                if letra in "LA"}
+        assert len(aspa) >= 8
+        vecinos = [(p, (p[0] + a, p[1] + b)) for p in aspa
+                   for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (p[0] + a, p[1] + b) not in aspa]
+        saltos = [abs(brillo(paleta[con_ojos[p]]) - brillo(paleta[con_ojos[q]]))
+                  for p, q in vecinos]
+        assert sum(saltos) / len(saltos) >= 50, (raza, color, saltos)
+
+
+def color_de(piezas, color, letra):
+    return (*bytes.fromhex(piezas.colores[color][letra][1:]), 255)
+
+
+@pytest.mark.parametrize("raza, color", PERROS)
+def test_al_beber_se_ve_la_lengua_sobre_el_cuenco(raza, color):
+    rosa = color_de(PIEZAS[raza], color, "p")  # a la izquierda de la 32 está el rubor
+    cuadros = cuadros_de(Image.open(D / raza / color / "beber.png"))
+    for izquierda in range(34, 39):  # donde puede quedar el cuenco, que llega a la fila 36
+        def lengua(cuadro):
+            return sum(cuadro.getpixel((x, y)) == rosa for x in range(32, 48) for y in range(24, 48)
+                       if y < 36 or x < izquierda)
+
+        assert lengua(cuadros[0]) == 0
+        assert lengua(cuadros[1]) == 8 and lengua(cuadros[2]) >= 6
+
+
+def trozos(cuadro):
+    """Los píxeles pintados, juntos los que se tocan aunque sea en diagonal; primero el mayor."""
+    faltan = {(x, y) for x in range(48) for y in range(48) if cuadro.getpixel((x, y))[3]}
+    juntos = []
+    while faltan:
+        trozo, nuevos = set(), {faltan.pop()}
+        while nuevos:
+            trozo |= nuevos
+            nuevos = {(x + a, y + b) for x, y in nuevos for a in (-1, 0, 1) for b in (-1, 0, 1)}
+            nuevos &= faltan
+            faltan -= nuevos
+        juntos.append(trozo)
+    return sorted(juntos, key=len, reverse=True)
+
+
+@pytest.mark.parametrize("raza, color", PERROS)
+def test_la_tierra_salta_suelta_delante_de_las_patas(raza, color):
+    sitios = []
+    for cuadro in cuadros_de(Image.open(D / raza / color / "escarbar.png")):
+        perro, *terrones = trozos(cuadro)
+        assert len(terrones) == 3
+        assert [len(t) for t in terrones] == sorted({len(t) for t in terrones}, reverse=True)
+        assert len(terrones[0]) >= 20
+        for terron in terrones:
+            assert min(x for x, _ in terron) > 24  # delante, nunca bajo la cola
+            claros = [p for p in terron if sum(cuadro.getpixel(p)[:3]) >= 180]
+            assert len(claros) >= 2  # se ven también sobre un fondo casi negro
+        sitios.append(sorted(min(t) for t in terrones))
+    assert all(uno != otro for uno, otro in zip(sitios, sitios[1:]))
+
+
 def test_muestra_sin_extension_y_en_carpeta_nueva(tmp_path):
     cuadros = [Image.new("RGBA", (48, 48), color) for color in ("red", "blue")]
     dibujos = {("shiba", "naranja"): {Estado.QUIETO: cuadros, Estado.SALTAR: cuadros}}
@@ -241,7 +311,8 @@ OSCURO, MOTA, LINEA, IRIS, PARPADO = (
     "#2a2430", "#c060d0", "#e0a050", "#58b8f0", "#90a8d0")
 NEGRO = SHIBA.colores["naranja"] | {
     "1": "#1a1620", "2": OSCURO, "3": OSCURO, "4": OSCURO, "5": OSCURO,
-    "m": MOTA, "L": LINEA, "I": IRIS, "P": PARPADO}
+    "m": MOTA, "L": LINEA, "I": IRIS, "P": PARPADO,
+    "a": SHIBA.colores["naranja"]["b"]}  # para no pasar de 16, como cualquier paleta
 CADERA = (8, 36, 2, 2)  # mota del tronco justo donde nace la pata trasera
 
 

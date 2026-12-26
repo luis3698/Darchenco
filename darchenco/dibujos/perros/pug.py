@@ -13,13 +13,13 @@ PERRO = Piezas(
         "arena": COMUNES | {
             "k": "#1e1420", "K": "#432c38", "M": "#8c7078", "I": "#432c38",
             "1": "#a0704c", "2": "#c89a68", "3": "#e6c08a", "4": "#f6d8a4", "5": "#fff0cc",
-            "6": "#2e202c", "7": "#432c38", "8": "#6e4438", "9": "#8c7078", "0": "#8c7078",
+            "A": "#fff0cc", "6": "#2e202c", "7": "#432c38", "8": "#6e4438", "9": "#8c7078", "0": "#8c7078",
         },
         "negro": COMUNES | {
             "k": "#0f0c18", "K": "#14111f", "L": "#a4b0c4", "M": "#8893ac", "P": "#8893ac",
             "I": "#8a5236", "R": "#44485f",
             "1": "#242236", "2": "#32324a", "3": "#44485f", "4": "#5f6782", "5": "#8893ac",
-            "6": "#1a1728", "7": "#242236", "8": "#32324a", "9": "#44485f", "0": "#5f6782",
+            "A": "#a4b0c4", "6": "#1a1728", "7": "#242236", "8": "#32324a", "9": "#44485f", "0": "#5f6782",
         },
     },
     pelajes={"base": "12345", "mascara": "67890"},
@@ -54,10 +54,11 @@ PERRO = Piezas(
                                    [".kkk.", "kddIk", "kddkk", "kIkkk", "kIIdk", ".kkk."]),
             # Más altos que los comunes, para que no caigan en el antifaz.
             ("ojos", "dormidos"): ([".....", "L...L", ".LLL."], ["L..L", ".LL."]),
-            ("ojos", "bostezo"): ([".....", "L...L", ".LLL."], ["L..L", ".LL."]),
-            ("ojos", "risa"): ([".LLL.", "LLLLL", "L...L"], [".LL.", "LLLL", "L..L"]),
+            # El lejano cae en el antifaz y va en claro.
+            ("ojos", "bostezo"): ([".....", "L...L", ".LLL."], ["....", "....", "....", "A..A", ".AA."]),
+            ("ojos", "risa"): ([".LLL.", "LLLLL", "L...L"], ["....", "....", ".AA.", "AAAA", "A..A"]),
             ("ojos", "muertos"): (["L...L", "LL.LL", ".LLL.", "LL.LL", "L...L"],
-                                  ["....", "0..0", ".00.", ".00.", "0..0"]),  # sobre el antifaz
+                                  ["....", "....", "A..A", ".AA.", ".AA.", "A..A"]),
             "nariz_dormida": ["kkkk", "kkkk", ".kk."],  # sin brillo, que parecería un ojo abierto
             ("boca", "cerrada"): ["...M...", ".MMMMM.", "M.....M"],
         }),
