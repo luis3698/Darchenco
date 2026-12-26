@@ -115,9 +115,6 @@ def test_agarrada_no_se_mueve_y_al_lanzarla_se_suelta():
     for _ in range(20):
         p.avanzar(0.1, AREA)
         assert (p.x, p.y, p.quieta) == (700, 400, False)
-    p.x, p.y = 5000, -90
-    p.avanzar(0.1, AREA)
-    assert dentro(p, AREA)
     p.agarrada = False  # sin lanzarla no conserva la velocidad que llevaba
     p.x, p.y = 700, 400
     p.avanzar(0.1, AREA)
@@ -144,3 +141,17 @@ def test_agarrarla_un_instante_le_quita_la_velocidad():
     p.agarrada = False  # antes del siguiente fotograma
     p.avanzar(0.1, AREA)
     assert p.x == x and not p.quieta  # solo cae
+
+
+@pytest.mark.parametrize("sitio", [(-500, 300), (3000, 300), (700, 1500), (700, -200)])
+def test_en_la_mano_puede_estar_fuera_y_al_soltarla_entra(sitio):
+    p = lanzada(0, 0)
+    p.agarrar()
+    p.x, p.y = sitio
+    p.avanzar(0.1, AREA)
+    assert (p.x, p.y) == sitio
+    p.agarrada = False
+    p.avanzar(0.05, AREA)
+    ancho, alto = p.medidas
+    assert AREA.x + ancho / 2 <= p.x <= AREA.derecha - ancho / 2
+    assert AREA.y + alto <= p.y <= AREA.abajo

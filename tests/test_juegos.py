@@ -64,6 +64,8 @@ class Escena:
 
     def todo_dentro(self):
         for o in self.j.objetos:
+            if getattr(o, "agarrada", False):
+                continue  # en la mano va donde vaya la mano
             ancho, alto = o.medidas
             assert self.area.x + ancho / 2 <= o.x <= self.area.derecha - ancho / 2, o
             assert self.area.y + alto <= o.y <= self.area.abajo, o
@@ -773,3 +775,38 @@ def test_horas_de_todo_revuelto(semilla):
             assert e.area.x <= e.m.x <= e.area.derecha and e.area.y <= e.m.y <= e.area.abajo
     # Con tanto trajín, a la pelota no siempre le da tiempo a acabar.
     assert set(e.terminadas) >= set(Actividad) - {Actividad.PELOTA}
+
+
+# Lo que hace por su cuenta no cuenta como atención
+
+
+@pytest.mark.parametrize("pedida", [True, False])
+def test_solo_lo_que_se_le_pide_cuenta_como_atencion(pedida):
+    e = Escena(minutos_dormir=1, paseo="poco")
+    e.pasar(50)
+    e.j.empezar(Actividad.PELOTA, pedida=pedida)
+    e.pasar(15)
+    assert e.j.actividad == Actividad.PELOTA  # a mitad no se duerme
+    e.hasta_acabar()
+    e.pasar(1)
+    assert (e.m.estado == Estado.DORMIR) is not pedida
+
+
+@pytest.mark.parametrize("caso", [
+    lambda e: e.j.lanzar_pelota(300, -300), lambda e: e.m.clic(), lambda e: e.m.acariciar(),
+    lambda e: (e.m.agarrar(), e.m.soltar())], ids=["lanzar", "clic", "caricia", "agarrar"])
+def test_hacerle_caso_en_un_juego_suyo_es_atencion(caso):
+    e = Escena(minutos_dormir=1, paseo="poco")
+    e.pasar(50)
+    e.j.empezar(Actividad.PELOTA, pedida=False)
+    e.pasar(15)
+    caso(e)
+    e.pasar(35)
+    assert e.m.estado != Estado.DORMIR
+
+
+def test_desenterrar_solo_es_cosa_suya(escena):
+    enterrar(escena)
+    assert escena.j.pedida
+    escena.hasta(lambda: escena.j.actividad == Actividad.HUESO, 16 * 60)
+    assert not escena.j.pedida

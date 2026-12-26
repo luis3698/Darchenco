@@ -80,6 +80,8 @@ class Mascota:
         self.direccion = 1
         self.andado = 0.0  # píxeles dados a pie, sin contar lo que lo lleva una ventana
         self.ocupado = False  # otro lo dirige: ni pasea, ni gesticula ni se duerme solo
+        self.por_su_cuenta = False  # si está ocupado, que nadie se lo ha pedido
+        self.gestos = 0  # clics y caricias que ha recibido
         self.agarres = 0  # veces que lo han agarrado, para notar también las muy breves
         self.energia = 1.0  # multiplica el rasgo paseo
         self.sopor = 1.0  # multiplica el rasgo sueno
@@ -140,8 +142,10 @@ class Mascota:
             superficies = [s for s in superficies if s.id == ID_SUELO]
         self._descontar_mostrado(dt)
         if not self._agarrado:
-            # Estar ocupado cuenta como atención: no se duerme nada más acabar.
-            self._sin_atencion = 0.0 if self.ocupado else self._sin_atencion + dt
+            # Lo que se le pide cuenta como atención: no se duerme nada más acabar.
+            # Lo que hace solo, no: se duerme a su hora, en cuanto acabe.
+            atendido = self.ocupado and not self.por_su_cuenta
+            self._sin_atencion = 0.0 if atendido else self._sin_atencion + dt
             self._moverse(dt, superficies)
             self._mantener_en_el_area()
         self._previas = superficies
@@ -159,12 +163,14 @@ class Mascota:
     # Lo que le hace el usuario
 
     def clic(self) -> None:
+        self.gestos += 1
         dormia = self._dormido
         self._atender()
         if not dormia:
             self.mostrar(Estado.FELIZ, SEGUNDOS_CLIC)
 
     def acariciar(self) -> None:
+        self.gestos += 1
         self._atender()
         self.mostrar(Estado.FELIZ, SEGUNDOS_CARICIA)
 
@@ -188,6 +194,10 @@ class Mascota:
             self._velocidad_caida = 0.0
             self.x = centrar(self.x, self._area.x, self._area.derecha, self.lado)
             self.y = max(self.y, self._area.y)
+
+    def hacer_caso(self) -> None:
+        """Cuenta como atención sin cortar lo que esté haciendo."""
+        self._sin_atencion = 0.0
 
     def dormir(self) -> None:
         self._mostrado = None

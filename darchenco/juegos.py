@@ -56,6 +56,7 @@ class Juegos:
     def __init__(self, mascota: Mascota, azar: random.Random):
         self.mascota = mascota
         self.actividad: Actividad | None = None
+        self.pedida = False  # si la última se la han pedido o es cosa suya
         self.rendida: Actividad | None = None  # la que dejó por tardar, hasta que empiece otra
         self.objetos: list[Objeto] = []  # de detrás a delante
         self._azar = azar
@@ -65,20 +66,26 @@ class Juegos:
         self._cursor = (0.0, 0.0)
         self._reloj = 0.0  # segundos de la actividad
         self._limite = 0.0  # cuándo se rinde, en ese reloj
-        self._agarres = 0  # los de la mascota al empezar
+        self._agarres = self._gestos = 0  # los de la mascota al empezar
         self._lanzada = False
         self._hasta_desenterrar = 0.0
 
-    def empezar(self, actividad: Actividad) -> bool:
-        """Cambia a esa actividad. Falso, sin tocar nada, si está agarrado o en el aire."""
+    def empezar(self, actividad: Actividad, pedida: bool = True) -> bool:
+        """Cambia a esa actividad. Falso, sin tocar nada, si está agarrado o en el aire.
+
+        Con pedida=False es cosa suya y no cuenta como atención.
+        """
         if self.mascota.estado in EN_EL_AIRE:
             return False
         self._acabar()
         self._quedarse_ahi()
         self.actividad = actividad
         self.rendida = None
+        self.pedida = pedida
         self._agarres = self.mascota.agarres
+        self._gestos = self.mascota.gestos
         self.mascota.ocupado = True
+        self.mascota.por_su_cuenta = not pedida
         self._reloj = 0.0
         self._nuevo_paso()
         self._guion = self._escribir_guion(actividad)
@@ -94,6 +101,7 @@ class Juegos:
         if pelota and not pelota.en_boca:
             pelota.lanzar(vx, vy)
             self._lanzada = True
+            self.mascota.hacer_caso()
 
     def avanzar(self, dt: float, area: Rect, cursor: tuple[float, float]) -> Actividad | None:
         """Devuelve la actividad que acaba de terminar bien, si la hay.
@@ -113,10 +121,14 @@ class Juegos:
         # Con ella en la mano no corre ningún plazo; de la boca no se le quita.
         if not (pelota and pelota.agarrada and not pelota.en_boca):
             self._reloj += self._dt
-        # Agarrarlo o mandarlo a dormir manda más que el juego.
+        # Agarrarlo o mandarlo a dormir manda más que el juego. Enseñar cómo duerme, no.
         m = self.mascota
-        if m.agarres != self._agarres or m.estado == Estado.DORMIR:
+        if m.agarres != self._agarres or (m.estado == Estado.DORMIR and not m.mostrando):
             self._cancelar()
+            return None
+        if (self.actividad == Actividad.CAMA and not self.pedida
+                and m.gestos != self._gestos):
+            self._acabar()  # iba a dormir porque nadie le hacía caso
             return None
         if self._reloj > self._limite:
             self.rendida = self.actividad
@@ -145,7 +157,7 @@ class Juegos:
         if self.actividad and self.mascota.estado == Estado.CAMINAR:
             self._quedarse_ahi()
         self.actividad = None
-        self.mascota.ocupado = False
+        self.mascota.ocupado = self.mascota.por_su_cuenta = False
         self.objetos = [o for o in self.objetos if o.nombre in FIJOS]
 
     def _quedarse_ahi(self) -> None:
@@ -160,7 +172,7 @@ class Juegos:
         m = self.mascota
         libre = not (m.ocupado or m.mostrando or m.estado in (*EN_EL_AIRE, Estado.DORMIR))
         if self._hasta_desenterrar <= 0 and libre and m.ajustes.juegos:
-            self.empezar(Actividad.HUESO)
+            self.empezar(Actividad.HUESO, pedida=False)
 
     # Guiones
 
@@ -376,4 +388,5 @@ class Juegos:
                 objeto.y = self._area.abajo
             if objeto.nombre == "cama":
                 objeto.x = self._x_cama()
-            objeto.entrar(self._area)
+            if not (isinstance(objeto, Pelota) and objeto.agarrada):
+                objeto.entrar(self._area)

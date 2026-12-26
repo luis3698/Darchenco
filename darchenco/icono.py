@@ -77,7 +77,7 @@ class Icono(QSystemTrayIcon):
     visible_pedido = Signal(bool)  # mostrar u ocultar, según lo que ponga el menú
     doble_clic = Signal()
     no_molestar_pedido = Signal(bool)
-    cambio_sueno_pedido = Signal()  # dormir o despertar
+    cambio_sueno_pedido = Signal()  # dormir, ir a la cama o despertar
     animacion_pedida = Signal(Estado)
     actividad_pedida = Signal(Actividad)
     ajustes_pedidos = Signal()
@@ -105,7 +105,6 @@ class Icono(QSystemTrayIcon):
         self.comer = self._ofrecer(self.menu, "Dar de comer", Actividad.COMER)
         self.beber = self._ofrecer(self.menu, "Dar agua", Actividad.BEBER)
         self.menu.addSeparator()
-        self.cama = self._ofrecer(self.menu, "A la cama", Actividad.CAMA)
         self.dormir = self._accion("Dormir", self.cambio_sueno_pedido)
         self.animaciones = self.menu.addMenu("Ver animaciones")
         for estado in Estado:
@@ -153,11 +152,10 @@ class Icono(QSystemTrayIcon):
         self.ver.setEnabled(ocultable and not volvera)
         self.no_molestar.setChecked(no_molestar)
         self.no_molestar.setEnabled(ocultable)
-        self.dormir.setText("Despertar" if duerme else "Dormir")
-        self.cama.setVisible(cama)
+        self.dormir.setText("Despertar" if duerme else "A la cama" if cama else "Dormir")
         # El mismo juego hace las dos cosas, según haya hueso o no.
         self.hueso.setText("Buscar el hueso" if hueso_enterrado else "Esconder un hueso")
-        for opcion in (self.jugar, self.trucos, self.comer, self.beber, self.cama, self.dormir,
+        for opcion in (self.jugar, self.trucos, self.comer, self.beber, self.dormir,
                        self.animaciones):
             opcion.setEnabled(se_ve)
 

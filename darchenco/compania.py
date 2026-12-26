@@ -55,7 +55,7 @@ class Compania(QObject):
         self._ultimo_segundo = reloj()
         self._vistas: dict[Objeto, VentanaObjeto] = {}
         self._sin_dibujo: set[str] = set()  # los que no se pueden enseñar
-        self._pedida: Actividad | None = None  # espera a que pise algo
+        self._en_espera: Actividad | None = None  # espera a que pise algo
         self._dormia = False
         self._mimoso = False  # va hacia el puntero
         mascota.al_pasear = self._al_pasear
@@ -65,6 +65,11 @@ class Compania(QObject):
     @property
     def jugando(self) -> bool:
         return self.juegos.actividad is not None
+
+    @property
+    def duerme(self) -> bool:
+        """De verdad, y no porque esté enseñando cómo lo hace."""
+        return self._mascota.estado == Estado.DORMIR and not self._mascota.mostrando
 
     @property
     def ventanas(self) -> list[VentanaObjeto]:
@@ -78,9 +83,9 @@ class Compania(QObject):
         """Lo que se le pide. Si está en el aire, en cuanto caiga."""
         self._mimoso = False
         if not self.juegos.empezar(actividad):
-            self._pedida = actividad
+            self._en_espera = actividad
             return
-        self._pedida = None
+        self._en_espera = None
         if self.vida.peticion == actividad:
             self.vida.atender()
             self._decir("", 0)  # ya no hace falta el globo
@@ -92,21 +97,21 @@ class Compania(QObject):
             # Que un juego roto no lo deje esperando órdenes para siempre.
             with suppress(Exception):
                 self.juegos.parar()
-            self._mascota.ocupado = False
+            self._mascota.ocupado = self._mascota.por_su_cuenta = False
             raise
         finally:
-            self._dormia = self._duerme()
+            self._dormia = self.duerme
 
     def _avanzar_juegos(self, dt: float, area: Rect) -> None:
         mascota, juegos = self._mascota, self.juegos
-        if self._pedida:
-            self.empezar(self._pedida)
-        elif self._duerme() and not self._dormia and mascota.ajustes.cama:
-            juegos.empezar(Actividad.CAMA)  # se acaba de dormir: antes, a la cama
+        if self._en_espera:
+            self.empezar(self._en_espera)
+        elif self.duerme and not self._dormia and mascota.ajustes.cama:
+            juegos.empezar(Actividad.CAMA, pedida=False)  # se acaba de dormir: antes, a la cama
         self._seguir_mimoso()
         antes = juegos.actividad
         terminada = juegos.avanzar(dt, area, puntero())
-        if terminada in ALEGRAN:
+        if terminada in ALEGRAN and juegos.pedida:
             self.vida.alegrar(PUNTOS_ACTIVIDAD)
         if antes == juegos.rendida == Actividad.CAMA:
             mascota.dormir()  # no llega: se duerme donde esté
@@ -118,7 +123,7 @@ class Compania(QObject):
         mascota, vida = self._mascota, self.vida
         ajustes = mascota.ajustes
         mascota.energia, mascota.sopor = vida.horario(self._hora(), ajustes.dia_noche)
-        frase = vida.avanzar(dt, not self._duerme(), visible)
+        frase = vida.avanzar(dt, not self.duerme, visible)
         # Sin globo no podría pedirlo, y lo que ya hace no lo pide.
         if not (ajustes.globo and ajustes.pide_cosas) or vida.peticion == self.juegos.actividad:
             vida.atender()
@@ -131,7 +136,7 @@ class Compania(QObject):
 
     def esconder(self) -> None:
         """Lo recoge todo. La cama vuelve con él."""
-        self._pedida = None
+        self._en_espera = None
         self._mimoso = False
         try:
             self.juegos.parar()
@@ -144,19 +149,18 @@ class Compania(QObject):
         """Si cambia ese paseo por un juego."""
         try:
             return (self._mascota.ajustes.juegos and self._azar.random() < PARTE_DE_PASEOS
-                    and self.juegos.empezar(self._azar.choice(POR_SU_CUENTA)))
+                    and self.juegos.empezar(self._azar.choice(POR_SU_CUENTA), pedida=False))
         except Exception as error:
             self._apuntar(error)
             return False
 
     def _al_clic(self) -> None:
         self.vida.alegrar(PUNTOS_CLIC)
-        if self.vida.peticion:
+        # Un juego que se le ha pedido no se corta; lo que pedía él puede esperar.
+        entretenido = self._en_espera or (self.jugando and self.juegos.pedida)
+        if self.vida.peticion and not entretenido:
             self.empezar(self.vida.peticion)
         self._ordenar()
-
-    def _duerme(self) -> bool:
-        return self._mascota.estado == Estado.DORMIR and not self._mascota.mostrando
 
     def _libre(self) -> bool:
         m = self._mascota

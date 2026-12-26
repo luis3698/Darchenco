@@ -79,12 +79,13 @@ class Pelota(Objeto):
         self._en_el_aire = False
 
     def avanzar(self, dt: float, area: Rect) -> None:
+        if self.agarrada:  # solo la mueve la mano, también fuera de la zona
+            self.parar()
+            self.recorrido = [(self.x, self.y)]
+            return
         # Antes de moverla: si la pantalla ha encogido, no es que choque con el borde.
         self.entrar(area)
         self.recorrido = [(self.x, self.y)]
-        if self.agarrada:
-            self.parar()
-            return
         self._pendiente += dt
         while self._pendiente >= PASO:
             self._pendiente -= PASO

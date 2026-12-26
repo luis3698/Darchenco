@@ -446,7 +446,7 @@ class Aplicacion(QObject):
             pantalla_completa=self._pantalla_completa,
             ocultable=self._se_puede_ocultar(),
             no_molestar=self._no_molestar,
-            duerme=self.mascota.estado == Estado.DORMIR,
+            duerme=self.compania.duerme,
             cama=self.ajustes.cama,
             hueso_enterrado=self.compania.hueso_enterrado)
 
@@ -461,7 +461,7 @@ class Aplicacion(QObject):
     def _alternar_sueno(self) -> None:
         if not self.ventana.isVisible():
             return  # se ha escondido con el menú abierto
-        if self.mascota.estado == Estado.DORMIR:
+        if self.compania.duerme:
             self.mascota.clic()  # dormido, un clic solo lo despierta
         elif self.ajustes.cama:
             self.compania.empezar(Actividad.CAMA)
