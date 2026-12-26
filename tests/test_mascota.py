@@ -120,7 +120,8 @@ def test_en_reposo_alterna_gestos():
     while m.estado != Estado.CAMINAR:
         vistos.add(m.estado)
         pasar(m, 1 / 30)
-    assert vistos == {Estado.QUIETO, Estado.PARPADEO, Estado.MIRAR, Estado.SENTADO}
+    assert vistos == {Estado.QUIETO, Estado.PARPADEO, Estado.MIRAR, Estado.SENTADO,
+                      Estado.RASCARSE, Estado.BOSTEZAR}
 
 def test_paseo_y_velocidad_de_la_raza(poner_raza):
     poner_raza(paseo=2.0, velocidad=3.0)
@@ -625,3 +626,34 @@ def test_con_menos_energia_pasea_menos():
         cansado.energia = 0.5
         assert hasta(cansado, Estado.CAMINAR) == pytest.approx(
             2 * hasta(normal, Estado.CAMINAR), abs=0.1)
+
+
+def test_se_rasca_y_bosteza_de_vez_en_cuando():
+    m = Mascota(Ajustes(paseo="poco", minutos_dormir=120), AREA, random.Random(1))
+    duran, previo = {}, None
+    for _ in range(30 * 60 * 20):
+        m.avanzar(1 / 30, [SUELO], AREA)
+        if m.estado in (Estado.RASCARSE, Estado.BOSTEZAR):
+            if m.estado != previo:
+                duran.setdefault(m.estado, []).append(0)
+            duran[m.estado][-1] += 1 / 30
+        previo = m.estado
+    assert duran[Estado.RASCARSE] == pytest.approx([3.0] * len(duran[Estado.RASCARSE]), abs=0.07)
+    assert duran[Estado.BOSTEZAR] == pytest.approx([1.2] * len(duran[Estado.BOSTEZAR]), abs=0.07)
+
+def test_se_puede_cambiar_un_paseo_por_otra_cosa():
+    m = Mascota(Ajustes(paseo="mucho"), AREA, random.Random(1))
+    veces = []
+    m.al_pasear = lambda: veces.append(1) or True
+    pasar(m, 60)
+    assert 5 <= len(veces) <= 21  # tras cada una vuelve a reposar de 3 a 10 s
+    assert m.x == 960 and m.andado == 0
+    m.al_pasear = lambda: False
+    pasar(m, 60)
+    assert m.andado > 0
+
+def test_una_orden_no_es_un_paseo(perro):
+    perro.al_pasear = lambda: pytest.fail("no iba a pasear")
+    perro.ir_a(1200)
+    pasar(perro, 5)
+    assert perro.x == 1200

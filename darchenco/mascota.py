@@ -6,6 +6,7 @@ pantalla y los tiempos en segundos.
 """
 
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import sqrt
 
@@ -29,6 +30,8 @@ GESTOS = {
     Estado.PARPADEO: (0.21, 0.21),
     Estado.MIRAR: (2.4, 2.4),
     Estado.SENTADO: (3.0, 8.0),
+    Estado.RASCARSE: (3.0, 3.0),
+    Estado.BOSTEZAR: (1.2, 1.2),
 }
 
 
@@ -80,6 +83,8 @@ class Mascota:
         self.agarres = 0  # veces que lo han agarrado, para notar también las muy breves
         self.energia = 1.0  # multiplica el rasgo paseo
         self.sopor = 1.0  # multiplica el rasgo sueno
+        # Se le pregunta justo antes de pasear; si da verdadero, ese paseo no se da.
+        self.al_pasear: Callable[[], bool] | None = None
         self._azar = azar
         self._area = area
         self._previas: list[Superficie] = []  # las del fotograma anterior
@@ -356,6 +361,9 @@ class Mascota:
         minimo, maximo = REPOSO[self.ajustes.paseo]
         reposo = minimo + (maximo - minimo) * self._suerte_reposo
         if self._reposado * self.rasgo("paseo") * self.energia >= reposo:
+            if self.al_pasear and self.al_pasear():
+                self._empezar_reposo()
+                return
             self._destino = self._elegir_destino()
             return
         self._resta_gesto -= dt
