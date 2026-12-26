@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from darchenco.ajustes import Ajustes, apartar, cargar, carpeta_datos, guardar, perro_actual
 from darchenco.estados import Estado
 from darchenco.globo import Globo
+from darchenco.habla.asistente import Asistente
 from darchenco.icono import Icono
 from darchenco.mascota import Mascota
 from darchenco.panel import Panel
@@ -58,6 +59,7 @@ class Aplicacion(QObject):
         self.qt = qt
         self.servidor = QLocalServer(self)
         self.panel: Panel | None = None  # se crea la primera vez que se abre
+        self.asistente: Asistente | None = None  # solo al arrancar de verdad
         self.archivo_registro: logging.Handler | None = None
         self._reloj = reloj
         self._hoy = hoy
@@ -79,6 +81,7 @@ class Aplicacion(QObject):
                 self.cerrar()
                 return 0
             self.preparar()
+            self.iniciar_asistente()
         except Exception:
             registro.exception("Darchenco no ha podido arrancar")
             self.cerrar()
@@ -121,6 +124,7 @@ class Aplicacion(QObject):
         self.mascota = Mascota(self.ajustes, _a_rect(self._area), random.Random())
         self.ventana = VentanaPerrito(self.mascota, self._reloj)
         self.ventana.menu_pedido.connect(self._abrir_menu)
+        self.ventana.tocado.connect(self._al_tocar)
         self.ventana.installEventFilter(self)
         self.globo = Globo()
         self.icono = Icono()
@@ -131,6 +135,9 @@ class Aplicacion(QObject):
         self.icono.animacion_pedida.connect(self._ensenar)
         self.icono.ajustes_pedidos.connect(self.abrir_ajustes)
         self.icono.salida_pedida.connect(self.salir)
+        self.icono.microfono_pedido.connect(self.poner_microfono)
+        self.icono.voz_pedida.connect(self.poner_voz)
+        self.icono.hablarle_pedido.connect(self._hablarle)
         self.icono.menu.aboutToShow.connect(self._refrescar_menu)
         self._perro: tuple[str, str] | None = None  # el que se ve
         self._rechazado: tuple[str, str] | None = None  # al que le faltan dibujos
@@ -171,6 +178,8 @@ class Aplicacion(QObject):
             with self._sin_parar():
                 self.panel.terminar_de_escribir()
         self._cerrada = True  # desde aquí nada vuelve a mostrarse
+        if self.asistente:
+            self.asistente.detener()
         self.servidor.close()
         if self._preparada:
             for temporizador in (self.temporizador, self.segundero, self._tras_raton):
@@ -418,9 +427,70 @@ class Aplicacion(QObject):
             self._sitio_globo = sitio
             self.globo.decir(self.globo.texto, *sitio, resta)
 
+    # Asistente
+
+    def iniciar_asistente(self) -> None:
+        if os.environ.get("DARCHENCO_SIN_VOZ"):
+            return
+        self.asistente = Asistente(self.ajustes.voz)
+        self.asistente.estado.connect(self._al_cambiar_asistente)
+        self.asistente.dicho.connect(self._al_decir)
+        self.asistente.fallo.connect(self._al_fallar_asistente)
+        if self.ajustes.microfono:
+            self.asistente.iniciar()
+
+    def _al_cambiar_asistente(self, estado: str) -> None:
+        if self._cerrada:
+            return
+        if estado == "listo":
+            self.decir("Ya te escucho. Di «Darchenco».")
+            return
+        gesto, segundos = {"atento": (Estado.ESCUCHAR, 8.0), "pensando": (Estado.PENSAR, 30.0),
+                           "hablando": (Estado.HABLAR, 30.0),
+                           "reposo": (Estado.QUIETO, 0.1)}[estado]
+        self._ensenar(gesto, segundos)
+        if estado == "atento":
+            self.decir("Dime.")
+
+    def _al_decir(self, texto: str) -> None:
+        if not self._cerrada:
+            self.decir(texto, max(4.0, len(texto) / 14))
+
+    def _al_fallar_asistente(self, mensaje: str) -> None:
+        if not self._cerrada:
+            self.decir(f"No puedo escuchar. {mensaje}", 10.0)
+
+    def poner_microfono(self, puesto: bool) -> None:
+        self.ajustes = replace(self.ajustes, microfono=puesto)
+        self._guardar()
+        if self.panel:
+            self.panel.refrescar(self.ajustes, self._perro)
+        if self.asistente:
+            self.asistente.iniciar() if puesto else self.asistente.detener()
+
+    def poner_voz(self, puesta: bool) -> None:
+        self.ajustes = replace(self.ajustes, voz=puesta)
+        self._guardar()
+        if self.panel:
+            self.panel.refrescar(self.ajustes, self._perro)
+        if self.asistente:
+            self.asistente.con_voz = puesta
+
+    def _al_tocar(self) -> None:
+        if self.asistente and self.ajustes.microfono:
+            self.asistente.atender()
+
+    def _hablarle(self) -> None:
+        if not self.ajustes.microfono:
+            self.decir("Tengo el micrófono apagado.")
+        elif self.asistente:
+            self.asistente.atender()
+
     # Menú
 
     def _refrescar_menu(self) -> None:
+        self.icono.microfono.setChecked(self.ajustes.microfono)
+        self.icono.voz.setChecked(self.ajustes.voz)
         self.icono.refrescar(
             se_ve=self.ventana.isVisible(),
             volvera=self._pantalla_completa and not (self._oculto or self._no_molestar),
@@ -444,8 +514,8 @@ class Aplicacion(QObject):
             self.mascota.dormir()
         self._dibujar()
 
-    def _ensenar(self, estado: Estado) -> None:
-        self.mascota.mostrar(estado)
+    def _ensenar(self, estado: Estado, segundos: float = 3.0) -> None:
+        self.mascota.mostrar(estado, segundos)
         self._dibujar()
 
     # Ajustes

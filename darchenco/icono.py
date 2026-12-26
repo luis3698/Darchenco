@@ -70,6 +70,9 @@ class Icono(QSystemTrayIcon):
     animacion_pedida = Signal(Estado)
     ajustes_pedidos = Signal()
     salida_pedida = Signal()
+    microfono_pedido = Signal(bool)
+    voz_pedida = Signal(bool)
+    hablarle_pedido = Signal()
 
     def __init__(self):
         super().__init__()
@@ -88,8 +91,14 @@ class Icono(QSystemTrayIcon):
             self.animaciones.addAction(
                 ANIMACIONES[estado], lambda e=estado: self.animacion_pedida.emit(e))
         self.menu.addSeparator()
-        for nombre in ("Micrófono", "Voz", "Permisos"):
-            self.menu.addAction(f"{nombre} (próximamente)").setEnabled(False)
+        self.hablarle = self._accion("Hablarle ahora", self.hablarle_pedido)
+        self.microfono = self.menu.addAction("Micrófono")
+        self.microfono.setCheckable(True)
+        self.microfono.triggered.connect(self.microfono_pedido)
+        self.voz = self.menu.addAction("Voz")
+        self.voz.setCheckable(True)
+        self.voz.triggered.connect(self.voz_pedida)
+        self.menu.addAction("Permisos (próximamente)").setEnabled(False)
         self.menu.addSeparator()
         self.ajustes = self._accion("Ajustes", self.ajustes_pedidos)
         self.salir = self._accion("Salir", self.salida_pedida)

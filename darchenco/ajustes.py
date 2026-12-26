@@ -35,6 +35,8 @@ class Ajustes:
     nombres: dict[str, str] = field(default_factory=dict)  # raza y nombre
     caracter: bool = True
     perro_sorpresa: bool = False
+    microfono: bool = True
+    voz: bool = True
 
 
 def _es_si_o_no(valor) -> bool:
@@ -58,6 +60,8 @@ _ADMITE = {
     "raza": lambda v: isinstance(v, str) and v in RAZAS,
     "caracter": _es_si_o_no,
     "perro_sorpresa": _es_si_o_no,
+    "microfono": _es_si_o_no,
+    "voz": _es_si_o_no,
 }
 
 
