@@ -12,6 +12,8 @@ AHORA = datetime(2026, 12, 25, 15, 30)
 class Falso:
     def __init__(self):
         self.hecho = []
+        self.colocadas = []
+        self.minimizadas = []
 
     def tecla(self, codigo):
         self.hecho.append(("tecla", codigo))
@@ -33,6 +35,9 @@ class Falso:
 
     def cerrar(self, hwnd):
         self.hecho.append(("cerrar", hwnd))
+
+    def colocar(self, hwnd, como):
+        self.colocadas.append((hwnd, como))
 
     def ventana_activa(self):
         return 9
@@ -129,7 +134,7 @@ def test_sin_ollama_lo_dice():
     ("Cierra el navegador", [("cerrar", 2)]),
     ("Cierra Word", [("cerrar", 3)]),
     ("Cierra Steam", [("cerrar", 4)]),
-    ("Cierra la ventana", [("cerrar", 9)]),
+    ("Cierra la ventana", [("cerrar", 1)]),  # la activa no está en la lista: la de encima
     ("Cierra Photoshop", []),
     ("Mi ciudad es Bogotá", [("ciudad", "Bogota")]),
 ])
