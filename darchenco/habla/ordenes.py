@@ -41,7 +41,7 @@ PROCESOS = {"navegador": ("chrome", "msedge", "firefox"), "google chrome": ("chr
             "explorador": ("explorer",), "explorador de archivos": ("explorer",),
             "visual studio code": ("code",), "administrador de tareas": ("taskmgr",)}
 AYUDA = ("Puedo ponerte temporizadores, alarmas y recordatorios, decirte la hora, el día o el clima, abrir y cerrar programas, subir o bajar el volumen, "
-         "pausar la música, buscar en internet, decirte cómo va el equipo o bloquearlo. "
+         "pausar la música, minimizar, maximizar y cambiar de ventana, buscar en internet, decirte cómo va el equipo o bloquearlo. "
          "Y si no es una orden, charlamos.")
 
 
@@ -53,6 +53,7 @@ class Sistema:
         self.ciudad = ciudad
         self.poner_ciudad = poner_ciudad
         self._instalados: dict[str, str] = {}
+        self.minimizadas: list[int] = []  # las que se minimizaron de golpe
 
     def tecla(self, codigo: int) -> None:
         for suelta in (0, 2):
@@ -78,6 +79,9 @@ class Sistema:
 
     def cerrar(self, hwnd: int) -> None:
         programas.cerrar(hwnd)
+
+    def colocar(self, hwnd: int, como: str) -> None:
+        programas.colocar(hwnd, como)
 
     def ventana_activa(self) -> int:
         return ctypes.windll.user32.GetForegroundWindow()
@@ -107,11 +111,13 @@ class Sondeo(Sistema):
     def __init__(self, real: Sistema):
         super().__init__(real.ciudad)
         self.programas = real.programas
+        self.ventanas = real.ventanas
 
     def tecla(self, codigo): pass
     def abrir(self, que): pass
     def lanzar(self, identificador): pass
     def cerrar(self, hwnd): pass
+    def colocar(self, hwnd, como): pass
     def bloquear(self): pass
     def estado(self): return "sí"
     def clima(self, ciudad, manana): return "sí"
@@ -174,20 +180,83 @@ def _abrir(nombre: str, sistema) -> str:
     return f"Abriendo {hallado}."
 
 
-def _cerrar(nombre: str, sistema) -> str:
-    """Primero por el programa y, si ninguno coincide, por el título de la ventana."""
+def _halladas(nombre: str, sistema) -> list[int]:
+    """Las ventanas de ese nombre: primero por el programa y, si no, por el título."""
     ventanas = sistema.ventanas()
     ejecutables = PROCESOS.get(nombre, (nombre.replace(" ", ""),))
     hallan = [h for h, _, programa in ventanas
               if any(fuzz.ratio(llano(programa).replace(" ", ""), e) >= 80 for e in ejecutables)]
-    if not hallan:
-        hallan = [h for h, titulo, _ in ventanas
-                  if re.search(rf"\b{re.escape(nombre)}\b", llano(titulo))]
+    return hallan or [h for h, titulo, _ in ventanas
+                      if re.search(rf"\b{re.escape(nombre)}\b", llano(titulo))]
+
+
+def _activa(sistema) -> int | None:
+    """La ventana en la que se está; si es la del propio perrito, la de encima."""
+    abiertas = [h for h, _, _ in sistema.ventanas()]
+    activa = sistema.ventana_activa()
+    return activa if activa in abiertas else next(iter(abiertas), None)
+
+
+def _cerrar(nombre: str, sistema) -> str:
+    hallan = _halladas(nombre, sistema)
     if not hallan:
         return f"No veo ninguna ventana de {nombre}."
     for hwnd in hallan:
         sistema.cerrar(hwnd)
     return f"Cerrando {nombre}."
+
+
+_ESTA = r"(?:esto|(?:(?:la|esta) )?ventana(?: actual)?|esta)"
+_CUAL = rf"(?:{_ESTA}|(?:(?:el|la) )?(?:(?:ventana|programa) (?:de )?)?(?P<nombre>.+?))"
+_HECHO = {"minimizar": "Minimizo", "maximizar": "Maximizo", "restaurar": "Restauro",
+          "frente": "Aquí tienes", "izquierda": "A la izquierda:", "derecha": "A la derecha:"}
+
+
+def _colocar(como: str, nombre: str | None, sistema) -> str:
+    """Sin nombre, la ventana activa. Con nombre, la de encima de ese programa."""
+    hwnd = next(iter(_halladas(nombre, sistema)), None) if nombre else _activa(sistema)
+    if hwnd is None:
+        return f"No veo ninguna ventana de {nombre}." if nombre else "No veo ninguna ventana."
+    sistema.colocar(hwnd, como)
+    return f"{_HECHO[como]} {nombre or 'la ventana'}."
+
+
+def _ventanas(frase: str, sistema) -> str | None:
+    def es(patron: str):
+        return re.fullmatch(patron, frase)
+
+    if es(r"(?:(?:muestra|muestrame|ver|ve al?|ir al) (?:el )?escritorio|"
+          r"(?:minimiza|minimisa|minimizar) (?:todo|todas(?: las ventanas)?))"):
+        sistema.minimizadas = [h for h, _, _ in sistema.ventanas()]
+        for hwnd in sistema.minimizadas:
+            sistema.colocar(hwnd, "minimizar")
+        return "Escritorio a la vista."
+    if es(r"(?:restaura|restaurar|devuelve|recupera) (?:todo|(?:todas )?las ventanas)"):
+        for hwnd in reversed(sistema.minimizadas):
+            sistema.colocar(hwnd, "restaurar")
+        habia, sistema.minimizadas = sistema.minimizadas, []
+        return "Ahí vuelven." if habia else "No he minimizado nada."
+    if es(r"(?:que (?:ventanas|programas) (?:hay|tengo)(?: abiertas| abiertos)?|que (?:hay|tengo) abierto)"):
+        # El nombre del programa suele ir al final del título: "Documento - Word".
+        nombres = dict.fromkeys(re.split(r" [-–—] ", titulo)[-1] for _, titulo, _ in sistema.ventanas())
+        return f"Tienes abierto: {', '.join(list(nombres)[:8])}." if nombres else "No veo ventanas abiertas."
+    for como, verbo in (("minimizar", r"(?:minimiza|minimisa|minimizar)"),
+                        ("maximizar", r"(?:maximiza|maximisa|maximizar|agranda)"),
+                        ("restaurar", r"(?:restaura|restaurar)")):
+        if m := es(rf"{verbo} {_CUAL}"):
+            return _colocar(como, m["nombre"], sistema)
+    if m := es(rf"(?:pon|mueve|coloca|manda) {_CUAL} (?:a|hacia) la (?P<lado>izquierda|derecha)"):
+        return _colocar(m["lado"], m["nombre"], sistema)
+    cambiar = r"(?P<seguro>cambia|cambiar|cambiate|pasa|pasate|ve|ir|vamos|vuelve)(?P<a> al?)? "
+    mostrar = r"(?:muestra|muestrame|enfoca|trae|traeme) "
+    if m := es(rf"(?:{cambiar}|{mostrar}){_CUAL}"):
+        # "Muéstrame un chiste" o "ve a dormir" no son ventanas: eso lo contesta la IA.
+        # A veces no se oye la "a" de "cambia a Spotify": sin ella, solo si esa ventana existe.
+        seguro = m["a"] and m["seguro"] in ("cambia", "cambiar", "cambiate")
+        if m["nombre"] and not seguro and not _halladas(m["nombre"], sistema):
+            return None
+        return _colocar("frente", m["nombre"], sistema)
+    return None
 
 
 def _clima(frase: str, sistema) -> str | None:
@@ -252,12 +321,16 @@ def atender(texto: str, sistema, ahora: datetime | None = None) -> str | None:
     if respuesta := _clima(frase, sistema):
         return respuesta
     if es(r"(?:cierra|cerrar|cierre|sierra) (?:la |esta )(?:ventana|pestana actual)"):
-        sistema.cerrar(sistema.ventana_activa())
+        if (hwnd := _activa(sistema)) is None:
+            return "No veo ninguna ventana."
+        sistema.cerrar(hwnd)
         return "Cerrada."
+    if respuesta := _ventanas(frase, sistema):
+        return respuesta
     articulo = r" (?:(?:el|la|los|las|un|una) )?(?:(?:programa|aplicacion|juego) (?:de )?)?(.+)"
     if m := es(r"(?:abre|abrir|abreme|abra|habre|abri|inicia|ejecuta|lanza)" + articulo):
         return _abrir(m[1], sistema)
-    if m := es(r"(?:cierra|cerrar|cierrame|cierre|sierra|cerra)" + articulo):
+    if m := es(r"(?:cierra|cierras|cerrar|cierrame|cierre|sierra|cerra)" + articulo):
         return _cerrar(m[1], sistema)
     if es(r"(?:bloquea|bloquear) (?:el |la )?(?:pc|equipo|computadora|computador|ordenador|pantalla)"):
         sistema.bloquear()
